@@ -26,6 +26,8 @@ go build -buildvcs=false -trimpath -ldflags="-s -w" -o LiveCoach11.exe .
 
 기본 출력은 `%USERPROFILE%\Videos\LiveCoach` 아래의 무음 MP4입니다. 960×540, 20fps로 약 10분마다 파일을 나눕니다. 다른 창으로 전환하면 녹화가 중단되고 복귀하면 새 파일을 시작합니다. 화면 알림이나 채팅이 포함될 수 있으므로 공유 전 확인하세요. 자동 업로드 기능은 없습니다.
 
+T와 A 종료 후 경기 폴더의 `validation.log`에서 구간별 녹화 결과와 경고를 확인하세요. [Windows 베타 검증 절차](docs/BETA_VALIDATION.md)에 따라 분할 경계와 창 전환 전후를 직접 재생해 보세요.
+
 [녹화 제약과 조작법](recorder/README.txt) · [제품 요구사항](docs/PRD.md) · [구조](docs/ARCHITECTURE.md)
 
 ## 외부 구성 요소

@@ -78,7 +78,7 @@ func probe(ff string) error {
 	}
 	return nil
 }
-func clip(ctx context.Context, ff, dir string, h uintptr, pid uint32, index int, limit time.Duration) (time.Duration, error) {
+func clip(ctx context.Context, ff, dir string, h uintptr, pid uint32, index int, limit time.Duration, report *sessionReport) (time.Duration, error) {
 	prefix := fmt.Sprintf("game_%03d", index)
 	g := bounds(h)
 	area, err := source(g)
@@ -104,6 +104,7 @@ func clip(ctx context.Context, ff, dir string, h uintptr, pid uint32, index int,
 		return 0, e
 	}
 	if front() != h || owner(h) != pid || bounds(h) != g {
+		report.event("시작 전 창 변경 · 녹화 건너뜀")
 		return 0, nil
 	}
 	if e = cmd.Start(); e != nil {
@@ -172,7 +173,7 @@ loop:
 	case <-time.After(8 * time.Second):
 		cmd.Process.Kill()
 		<-done
-		return 0, fmt.Errorf("녹화 종료 시간 초과")
+		result = fmt.Errorf("녹화 종료 시간 초과")
 	}
 finished:
 	elapsed := time.Since(start)
@@ -185,13 +186,11 @@ finished:
 		fmt.Printf("녹화 엔진 평균 CPU 약 %.1f%% (게임 제외)\n", cpu)
 		fmt.Fprintf(log, "ffmpeg_cpu_percent=%.2f\n", cpu)
 	}
-	if data, err := os.ReadFile(log.Name()); err == nil && strings.Contains(string(data), "black_duration:") {
-		fmt.Println("경고 · 2초 이상 검은 화면 감지. MP4와 로그를 확인해 줘")
-	}
+	report.checkClip(dir, prefix, p, elapsed)
 	if stalled {
 		return 0, fmt.Errorf("15초 동안 출력 진행 없음 · %s.log 확인", prefix)
 	}
-	if result != nil && owner(h) == pid {
+	if result != nil {
 		return elapsed, fmt.Errorf("녹화 오류 · %s.log 확인 (%v)", prefix, result)
 	}
 	if p.frames == 0 && elapsed > 3*time.Second {
@@ -199,7 +198,7 @@ finished:
 	}
 	return elapsed, nil
 }
-func run(ctx context.Context, ff, dir string, test bool) error {
+func run(ctx context.Context, ff, dir string, report *sessionReport) error {
 	c := localClient()
 	const url = "https://127.0.0.1:2999/liveclientdata/gamestats"
 	fmt.Println("실제 경기 대기 중 · 전체 화면 또는 테두리 없음으로 롤 게임 창을 앞에 두세요. Ctrl+C로 종료")
@@ -207,7 +206,7 @@ func run(ctx context.Context, ff, dir string, test bool) error {
 	var last uintptr
 	var missing time.Time
 	var used time.Duration
-	count := 0
+	waitingAPI := false
 	retries := 0
 	for {
 		select {
@@ -221,8 +220,10 @@ func run(ctx context.Context, ff, dir string, test bool) error {
 			}
 			if missing.IsZero() {
 				missing = time.Now()
+				report.event("게임 창 재생성 대기")
 			}
 			if time.Since(missing) > 12*time.Second {
+				report.warn("게임 창 재생성 대기 시간 초과")
 				return nil
 			}
 		}
@@ -232,6 +233,10 @@ func run(ctx context.Context, ff, dir string, test bool) error {
 			continue
 		}
 		if e := live(c, url); e != nil {
+			if !waitingAPI {
+				report.event("Live Client API 대기")
+				waitingAPI = true
+			}
 			fmt.Println("Live Client API 대기", e)
 			continue
 		}
@@ -241,17 +246,21 @@ func run(ctx context.Context, ff, dir string, test bool) error {
 		pid, last = id, h
 		missing = time.Time{}
 		limit := 6 * time.Hour
-		if test {
+		if report.mode == "t" {
 			limit = time.Minute - used
 			if limit <= 0 {
 				return nil
 			}
 		}
-		count++
+		waitingAPI = false
+		report.attempts++
+		count := report.attempts
+		report.event("게임 창 및 API 확인 · game_%03d 시작 시도", count)
 		fmt.Println("녹화 시작", count)
-		d, e := clip(ctx, ff, dir, h, id, count, limit)
+		d, e := clip(ctx, ff, dir, h, id, count, limit, report)
 		used += d
 		if e != nil {
+			report.warn(fmt.Sprintf("game_%03d 녹화 오류 · 구간 로그 및 콘솔 확인", count))
 			if ctx.Err() != nil || !isGame(pid) {
 				return nil
 			}
@@ -259,6 +268,7 @@ func run(ctx context.Context, ff, dir string, test bool) error {
 				return e
 			}
 			retries++
+			report.event("재연결 %d/2", retries)
 			fmt.Println(e, "· 화면 변경 가능성, 재연결", retries, "/ 2")
 			time.Sleep(time.Second)
 			continue
@@ -267,6 +277,7 @@ func run(ctx context.Context, ff, dir string, test bool) error {
 		if ctx.Err() != nil || !isGame(pid) || d >= limit {
 			return nil
 		}
+		report.event("창 전환 또는 화면 크기 변경 · 재개 대기")
 		fmt.Println("창 전환 또는 화면 크기 변경 · 같은 게임으로 돌아가면 새 파일로 녹화")
 	}
 }
@@ -325,14 +336,19 @@ func main() {
 	fmt.Println("저장 위치", dir)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
-	e = run(ctx, ff, dir, mode == "t")
+	report := sessionReport{start: time.Now(), mode: mode}
+	e = run(ctx, ff, dir, &report)
+	interrupted := ctx.Err() != nil
 	cancel()
 	if e != nil {
 		fmt.Println(e)
 	}
-	files, _ := filepath.Glob(filepath.Join(dir, "*.mp4"))
-	fmt.Println("종료 · MP4 파일", len(files), "개 · 영상이 검은 화면인지 확인하세요", dir)
-	if len(files) > 0 {
+	if err := report.save(dir, interrupted, e); err != nil {
+		fmt.Println("검증 로그 저장 실패", err)
+	} else {
+		fmt.Println("검증 결과", filepath.Join(dir, "validation.log"))
+	}
+	if report.attempts > 0 {
 		exec.Command(filepath.Join(os.Getenv("SystemRoot"), "explorer.exe"), dir).Start()
 	}
 }
