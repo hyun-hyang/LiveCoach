@@ -70,7 +70,7 @@ func arguments(area region, prefix string) []string {
 	if area.w == 0 {
 		return append(a, "-f", "null", "-")
 	}
-	return append(a, "-force_key_frames", "expr:gte(t,n_forced*600)", "-f", "segment", "-segment_time", "600", "-reset_timestamps", "1", "-segment_format", "mp4", "-segment_format_options", "movflags=+frag_keyframe+empty_moov+default_base_moof", prefix+"_%03d.mp4")
+	return append(a, "-force_key_frames", "expr:gte(t,n_forced*600)", "-f", "segment", "-segment_time", "600", "-segment_list_type", "csv", "-segment_list", "pipe:1", "-reset_timestamps", "1", "-segment_format", "mp4", "-segment_format_options", "movflags=+frag_keyframe+empty_moov+default_base_moof", prefix+"_%03d.mp4")
 }
 
 type progress struct {

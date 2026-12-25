@@ -1,5 +1,5 @@
-LiveCoach 1.1 베타 · Windows x64 · Intel Quick Sync
-LiveCoach11.exe 하나를 실행하세요. 리플레이 설정은 필요 없습니다.
+LiveCoach 1.2 베타 · Windows x64 · Intel Quick Sync
+LiveCoach12.exe 하나를 실행하세요. 리플레이 설정은 필요 없습니다.
 P는 합성 영상으로 하드웨어 인코더를 검사합니다. T와 A도 시작 전에 이 검사를 수행합니다.
 T는 앞에 있는 롤 게임 창을 약 60초 녹화합니다. 연습 모드에서 테스트하세요.
 A는 한 경기용입니다. 실행 뒤 롤을 플레이하세요. 이미 열린 경기에도 연결합니다.
@@ -11,6 +11,8 @@ DXGI로 기본 GPU의 회전하지 않은 모니터에서 게임 영역을 캡�
 2초 이상 거의 검은 화면이 감지되면 녹화 구간 종료 후 경고합니다. 감지 결과는 log에서 black_duration을 찾으세요. 캡처 오류 시 최대 두 번 재시도합니다.
 환경에 따라 검은 화면, 정지 화면, 커서 누락이 생길 수 있습니다. 최초 영상은 반드시 재생해 보세요.
 출력은 %USERPROFILE%\Videos\LiveCoach 아래 경기별 폴더입니다. 자동 업로드하지 않습니다.
+종료 시 match_data.json에 마지막 관측값과 누락 구간 수를, timeline.json에 시각별 CS·KDA와 이벤트를 기록합니다.
+창을 전환해도 수집은 계속됩니다. video가 null이면 영상이 없거나 위치를 알 수 없습니다. 영상 위치는 추정값입니다.
 960×540 20fps 무음 H.264 QSV, 목표 1.2Mbps, 약 10분마다 분할합니다. 파일 크기는 가변입니다.
 CPU 인코딩으로 전환하지 않습니다. 캡처와 크기 변환에 CPU가 쓰입니다.
 T와 A 종료 후 validation.log에서 녹화 시도, 재연결, 예상 분할 파일 누락과 검은 화면 경고를 확인하세요. 경고가 없어도 직접 재생해 보세요.
@@ -18,7 +20,7 @@ game_001.log 등에서 영상 길이, 프레임 수, 가능한 경우 FFmpeg의 
 CPU는 전체 논리 프로세서 기준 추정치입니다. 실제 게임 FPS는 롤 Ctrl+F로 녹화 전후 같은 장면에서 비교하세요.
 Windows 실기 및 HD 530 동작은 미검증입니다. QSV 초기화 실패 시 오류 내용을 확인하세요.
 Go 1.24.4 빌드
-GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o LiveCoach11.exe .
+GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o LiveCoach12.exe .
 Riot CA https://static.developer.riotgames.com/docs/lol/riotgames.pem (프로그램 내부에서만 사용)
 FFmpeg 7.1, copyright FFmpeg developers, GPLv3 (LICENSE.txt)
 https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz

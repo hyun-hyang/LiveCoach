@@ -78,7 +78,7 @@ func probe(ff string) error {
 	}
 	return nil
 }
-func clip(ctx context.Context, ff, dir string, h uintptr, pid uint32, index int, limit time.Duration, report *sessionReport) (time.Duration, error) {
+func clip(ctx context.Context, ff, dir string, h uintptr, pid uint32, index int, limit time.Duration, report *sessionReport, rec *recording) (time.Duration, error) {
 	prefix := fmt.Sprintf("game_%03d", index)
 	g := bounds(h)
 	area, err := source(g)
@@ -116,12 +116,21 @@ func clip(ctx context.Context, ff, dir string, h uintptr, pid uint32, index int,
 	}
 	beats := make(chan int, 1)
 	done := make(chan error, 1)
+	start := time.Now()
 	var p progress
 	go func() {
 		scan := bufio.NewScanner(out)
 		for scan.Scan() {
 			p.read(scan.Text())
+			rec.read(scan.Text())
 			if strings.HasPrefix(scan.Text(), "progress=") {
+				if rec.start.IsZero() && p.frames > 0 {
+					// The first encoded frames exclude engine startup time.
+					rec.start = time.Now().Add(-time.Duration(p.frames) * time.Second / 20)
+					if rec.start.Before(start) {
+						rec.start = start
+					}
+				}
 				select {
 				case beats <- p.frames:
 				default:
@@ -131,7 +140,6 @@ func clip(ctx context.Context, ff, dir string, h uintptr, pid uint32, index int,
 		}
 		done <- cmd.Wait()
 	}()
-	start := time.Now()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	timer := time.NewTimer(limit)
@@ -167,6 +175,7 @@ loop:
 			goto finished
 		}
 	}
+	rec.stop = time.Now()
 	fmt.Fprint(in, "q\n")
 	select {
 	case result = <-done:
@@ -176,6 +185,9 @@ loop:
 		result = fmt.Errorf("녹화 종료 시간 초과")
 	}
 finished:
+	if rec.stop.IsZero() {
+		rec.stop = time.Now()
+	}
 	elapsed := time.Since(start)
 	fmt.Printf("\n출력 %.1f초 · %d 프레임\n", p.seconds, p.frames)
 	fmt.Fprintf(log, "\nwall=%.2fs video=%.2fs frames=%d\n", elapsed.Seconds(), p.seconds, p.frames)
@@ -200,7 +212,8 @@ finished:
 }
 func run(ctx context.Context, ff, dir string, report *sessionReport) error {
 	c := localClient()
-	const url = "https://127.0.0.1:2999/liveclientdata/gamestats"
+	const api = "https://127.0.0.1:2999/liveclientdata/"
+	var runs []recording
 	fmt.Println("실제 경기 대기 중 · 전체 화면 또는 테두리 없음으로 롤 게임 창을 앞에 두세요. Ctrl+C로 종료")
 	var pid uint32
 	var last uintptr
@@ -232,16 +245,28 @@ func run(ctx context.Context, ff, dir string, report *sessionReport) error {
 		if h == 0 || id == 0 || pid != 0 && pid != id || !isGame(id) {
 			continue
 		}
-		if e := live(c, url); e != nil {
-			if !waitingAPI {
-				report.event("Live Client API 대기")
-				waitingAPI = true
+		if pid == 0 {
+			if e := live(c, api+"gamestats"); e != nil {
+				if !waitingAPI {
+					report.event("Live Client API 대기")
+					waitingAPI = true
+				}
+				fmt.Println("Live Client API 대기", e)
+				continue
 			}
-			fmt.Println("Live Client API 대기", e)
-			continue
 		}
 		if front() != h || owner(h) != id {
 			continue
+		}
+		if pid == 0 {
+			dataCtx, stop := context.WithCancel(ctx)
+			done := make(chan *match, 1)
+			go collect(dataCtx, c, api+"allgamedata", done)
+			defer func() {
+				stop()
+				m := <-done
+				m.save(dir, runs)
+			}()
 		}
 		pid, last = id, h
 		missing = time.Time{}
@@ -255,9 +280,11 @@ func run(ctx context.Context, ff, dir string, report *sessionReport) error {
 		waitingAPI = false
 		report.attempts++
 		count := report.attempts
-		report.event("게임 창 및 API 확인 · game_%03d 시작 시도", count)
+		report.event("게임 창 확인 · game_%03d 시작 시도", count)
 		fmt.Println("녹화 시작", count)
-		d, e := clip(ctx, ff, dir, h, id, count, limit, report)
+		var rec recording
+		d, e := clip(ctx, ff, dir, h, id, count, limit, report, &rec)
+		runs = append(runs, rec)
 		used += d
 		if e != nil {
 			report.warn(fmt.Sprintf("game_%03d 녹화 오류 · 구간 로그 및 콘솔 확인", count))
@@ -293,7 +320,7 @@ func main() {
 		fmt.Println(licenseText)
 		return
 	}
-	fmt.Println("LiveCoach 1.1 베타 · DXGI · Intel QSV · 960×540 20fps · 무음\nDXGI는 화면에서 롤 영역을 캡처해요. 알림이나 전환 화면이 포함될 수 있어요.\n[T] 연습 모드 60초   [A] 한 경기 자동 녹화   [P] QSV 검사   [Q] 종료")
+	fmt.Println("LiveCoach 1.2 베타 · DXGI · Intel QSV · 960×540 20fps · 무음\nDXGI는 화면에서 롤 영역을 캡처해요. 알림이나 전환 화면이 포함될 수 있어요.\n[T] 연습 모드 60초   [A] 한 경기 자동 녹화   [P] QSV 검사   [Q] 종료")
 	input := bufio.NewScanner(os.Stdin)
 	if !input.Scan() {
 		return

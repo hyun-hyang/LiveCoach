@@ -59,11 +59,19 @@ func TestContainer(t *testing.T) {
 		tail[i] = strings.ReplaceAll(v, "600", "2")
 	}
 	// Synthetic fixture only. The shipped executable never includes this test encoder.
-	args := []string{"-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1440x900:rate=20:duration=5,format=bgra", "-filter_threads", "1", "-vf", filter, "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-bf", "0", "-g", "40"}
+	args := []string{"-progress", "pipe:1", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1440x900:rate=20:duration=5,format=bgra", "-filter_threads", "1", "-vf", filter, "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-bf", "0", "-g", "40"}
 	cmd := exec.Command("ffmpeg", append(args, tail...)...)
 	cmd.Dir = dir
-	if b, e := cmd.CombinedOutput(); e != nil {
-		t.Fatal(e, string(b))
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatal(err, string(b))
+	}
+	var rec recording
+	for _, line := range strings.Split(string(b), "\n") {
+		rec.read(line)
+	}
+	if len(rec.parts) != 3 || rec.parts[1].File != "demo_001.mp4" || rec.parts[1].Start != 2 || rec.parts[2].End != 5 {
+		t.Fatal(rec.parts)
 	}
 	fs, _ := filepath.Glob(filepath.Join(dir, "*.mp4"))
 	if len(fs) != 3 {
