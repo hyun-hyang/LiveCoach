@@ -1,0 +1,338 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+var user = syscall.NewLazyDLL("user32.dll")
+var fg = user.NewProc("GetForegroundWindow")
+var winPID = user.NewProc("GetWindowThreadProcessId")
+var minimized = user.NewProc("IsIconic")
+
+func owner(h uintptr) uint32 {
+	var pid uint32
+	winPID.Call(h, uintptr(unsafe.Pointer(&pid)))
+	return pid
+}
+func front() uintptr {
+	h, _, _ := fg.Call()
+	m, _, _ := minimized.Call(h)
+	if m != 0 {
+		return 0
+	}
+	return h
+}
+func isGame(pid uint32) bool {
+	if pid == 0 {
+		return false
+	}
+	s, e := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if e != nil {
+		return false
+	}
+	defer syscall.CloseHandle(s)
+	var p syscall.ProcessEntry32
+	p.Size = uint32(unsafe.Sizeof(p))
+	for e = syscall.Process32First(s, &p); e == nil; e = syscall.Process32Next(s, &p) {
+		if p.ProcessID == pid {
+			return strings.EqualFold(syscall.UTF16ToString(p.ExeFile[:]), "League of Legends.exe")
+		}
+	}
+	return false
+}
+func command(ff string, area region, prefix string) *exec.Cmd {
+	cmd := exec.Command(ff, arguments(area, prefix)...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP, HideWindow: true}
+	return cmd
+}
+func probe(ff string) error {
+	cmd := command(ff, region{}, "")
+	cmd.Stderr = os.Stderr
+	var out strings.Builder
+	cmd.Stdout = &out
+	if e := cmd.Start(); e != nil {
+		return e
+	}
+	timer := time.AfterFunc(20*time.Second, func() { cmd.Process.Kill() })
+	defer timer.Stop()
+	if e := cmd.Wait(); e != nil {
+		return e
+	}
+	var p progress
+	for _, s := range strings.Split(out.String(), "\n") {
+		p.read(s)
+	}
+	if p.frames < 1 {
+		return fmt.Errorf("출력 프레임 없음")
+	}
+	return nil
+}
+func clip(ctx context.Context, ff, dir string, h uintptr, pid uint32, index int, limit time.Duration) (time.Duration, error) {
+	prefix := fmt.Sprintf("game_%03d", index)
+	g := bounds(h)
+	area, err := source(g)
+	if err != nil {
+		return 0, err
+	}
+	cmd := command(ff, area, prefix)
+	cmd.Dir = dir
+	log, e := os.Create(filepath.Join(dir, prefix+".log"))
+	if e != nil {
+		return 0, e
+	}
+	defer log.Close()
+	fmt.Fprintf(log, "DXGI output=%d crop=%dx%d offset=%d,%d display=%v client=%v\n", area.index, area.w, area.h, area.x, area.y, g.display, g.client)
+	cmd.Stderr = log
+	in, e := cmd.StdinPipe()
+	if e != nil {
+		return 0, e
+	}
+	defer in.Close()
+	out, e := cmd.StdoutPipe()
+	if e != nil {
+		return 0, e
+	}
+	if front() != h || owner(h) != pid || bounds(h) != g {
+		return 0, nil
+	}
+	if e = cmd.Start(); e != nil {
+		return 0, e
+	}
+	proc, _ := syscall.OpenProcess(0x1000, false, uint32(cmd.Process.Pid))
+	if proc != 0 {
+		defer syscall.CloseHandle(proc)
+	}
+	beats := make(chan int, 1)
+	done := make(chan error, 1)
+	var p progress
+	go func() {
+		scan := bufio.NewScanner(out)
+		for scan.Scan() {
+			p.read(scan.Text())
+			if strings.HasPrefix(scan.Text(), "progress=") {
+				select {
+				case beats <- p.frames:
+				default:
+				}
+				fmt.Printf("\r녹화 중 %.1f초 · %d 프레임   ", p.seconds, p.frames)
+			}
+		}
+		done <- cmd.Wait()
+	}()
+	start := time.Now()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	var result error
+	lastAdvance := start
+	lastFrames := 0
+	stalled := false
+loop:
+	for {
+		select {
+		case <-ctx.Done():
+			break loop
+		case <-timer.C:
+			break loop
+		case frames := <-beats:
+			if frames > lastFrames {
+				lastFrames = frames
+				lastAdvance = time.Now()
+			}
+		case <-tick.C:
+			if time.Since(lastAdvance) > 15*time.Second {
+				stalled = true
+				break loop
+			}
+			if front() != h || owner(h) != pid || bounds(h) != g {
+				break loop
+			}
+		case result = <-done:
+			if owner(h) == pid && front() == h && result == nil {
+				result = fmt.Errorf("예상보다 일찍 종료")
+			}
+			goto finished
+		}
+	}
+	fmt.Fprint(in, "q\n")
+	select {
+	case result = <-done:
+	case <-time.After(8 * time.Second):
+		cmd.Process.Kill()
+		<-done
+		return 0, fmt.Errorf("녹화 종료 시간 초과")
+	}
+finished:
+	elapsed := time.Since(start)
+	fmt.Printf("\n출력 %.1f초 · %d 프레임\n", p.seconds, p.frames)
+	fmt.Fprintf(log, "\nwall=%.2fs video=%.2fs frames=%d\n", elapsed.Seconds(), p.seconds, p.frames)
+	var creation, exit, kernel, userCPU syscall.Filetime
+	if proc != 0 && syscall.GetProcessTimes(proc, &creation, &exit, &kernel, &userCPU) == nil {
+		ticks := func(t syscall.Filetime) float64 { return float64(uint64(t.HighDateTime)<<32 | uint64(t.LowDateTime)) }
+		cpu := (ticks(kernel) + ticks(userCPU)) / 1e7 / elapsed.Seconds() / float64(runtime.NumCPU()) * 100
+		fmt.Printf("녹화 엔진 평균 CPU 약 %.1f%% (게임 제외)\n", cpu)
+		fmt.Fprintf(log, "ffmpeg_cpu_percent=%.2f\n", cpu)
+	}
+	if data, err := os.ReadFile(log.Name()); err == nil && strings.Contains(string(data), "black_duration:") {
+		fmt.Println("경고 · 2초 이상 검은 화면 감지. MP4와 로그를 확인해 줘")
+	}
+	if stalled {
+		return 0, fmt.Errorf("15초 동안 출력 진행 없음 · %s.log 확인", prefix)
+	}
+	if result != nil && owner(h) == pid {
+		return elapsed, fmt.Errorf("녹화 오류 · %s.log 확인 (%v)", prefix, result)
+	}
+	if p.frames == 0 && elapsed > 3*time.Second {
+		return 0, fmt.Errorf("녹화 프레임 없음 · %s.log 확인", prefix)
+	}
+	return elapsed, nil
+}
+func run(ctx context.Context, ff, dir string, test bool) error {
+	c := localClient()
+	const url = "https://127.0.0.1:2999/liveclientdata/gamestats"
+	fmt.Println("실제 경기 대기 중 · 전체 화면 또는 테두리 없음으로 롤 게임 창을 앞에 두세요. Ctrl+C로 종료")
+	var pid uint32
+	var last uintptr
+	var missing time.Time
+	var used time.Duration
+	count := 0
+	retries := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(700 * time.Millisecond):
+		}
+		if last != 0 && owner(last) != pid {
+			if !isGame(pid) {
+				return nil
+			}
+			if missing.IsZero() {
+				missing = time.Now()
+			}
+			if time.Since(missing) > 12*time.Second {
+				return nil
+			}
+		}
+		h := front()
+		id := owner(h)
+		if h == 0 || id == 0 || pid != 0 && pid != id || !isGame(id) {
+			continue
+		}
+		if e := live(c, url); e != nil {
+			fmt.Println("Live Client API 대기", e)
+			continue
+		}
+		if front() != h || owner(h) != id {
+			continue
+		}
+		pid, last = id, h
+		missing = time.Time{}
+		limit := 6 * time.Hour
+		if test {
+			limit = time.Minute - used
+			if limit <= 0 {
+				return nil
+			}
+		}
+		count++
+		fmt.Println("녹화 시작", count)
+		d, e := clip(ctx, ff, dir, h, id, count, limit)
+		used += d
+		if e != nil {
+			if ctx.Err() != nil || !isGame(pid) {
+				return nil
+			}
+			if retries >= 2 {
+				return e
+			}
+			retries++
+			fmt.Println(e, "· 화면 변경 가능성, 재연결", retries, "/ 2")
+			time.Sleep(time.Second)
+			continue
+		}
+		retries = 0
+		if ctx.Err() != nil || !isGame(pid) || d >= limit {
+			return nil
+		}
+		fmt.Println("창 전환 또는 화면 크기 변경 · 같은 게임으로 돌아가면 새 파일로 녹화")
+	}
+}
+func main() {
+	syscall.NewLazyDLL("kernel32.dll").NewProc("SetConsoleOutputCP").Call(65001)
+	dpi := user.NewProc("SetProcessDpiAwarenessContext")
+	if dpi.Find() == nil {
+		dpi.Call(^uintptr(3))
+	} else {
+		user.NewProc("SetProcessDPIAware").Call()
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--license" {
+		fmt.Println(licenseText)
+		return
+	}
+	fmt.Println("LiveCoach 1.1 베타 · DXGI · Intel QSV · 960×540 20fps · 무음\nDXGI는 화면에서 롤 영역을 캡처해요. 알림이나 전환 화면이 포함될 수 있어요.\n[T] 연습 모드 60초   [A] 한 경기 자동 녹화   [P] QSV 검사   [Q] 종료")
+	input := bufio.NewScanner(os.Stdin)
+	if !input.Scan() {
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(input.Text()))
+	if mode != "a" && mode != "t" && mode != "p" {
+		return
+	}
+	defer func() { fmt.Println("Enter로 닫기"); input.Scan() }()
+	ff, e := engine()
+	if e != nil {
+		fmt.Println(e)
+		return
+	}
+	defer cleanup(ff)
+	fmt.Println("QSV 하드웨어 인코딩 검사 중")
+	if e = probe(ff); e != nil {
+		fmt.Println("QSV 검사 실패 · CPU 인코딩 없이 종료", e)
+		return
+	}
+	fmt.Println("QSV 검사 성공")
+	if mode == "p" {
+		return
+	}
+	home, e := os.UserHomeDir()
+	if e != nil {
+		fmt.Println(e)
+		return
+	}
+	root := filepath.Join(home, "Videos", "LiveCoach")
+	if e = os.MkdirAll(root, 0700); e != nil {
+		fmt.Println(e)
+		return
+	}
+	dir, e := os.MkdirTemp(root, time.Now().Format("20060102-150405-"))
+	if e != nil {
+		fmt.Println(e)
+		return
+	}
+	fmt.Println("저장 위치", dir)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	e = run(ctx, ff, dir, mode == "t")
+	cancel()
+	if e != nil {
+		fmt.Println(e)
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.mp4"))
+	fmt.Println("종료 · MP4 파일", len(files), "개 · 영상이 검은 화면인지 확인하세요", dir)
+	if len(files) > 0 {
+		exec.Command(filepath.Join(os.Getenv("SystemRoot"), "explorer.exe"), dir).Start()
+	}
+}

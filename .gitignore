@@ -1,0 +1,11 @@
+*.exe
+*.zip
+*.mp4
+*.log
+*.mkv
+.env*
+__pycache__/
+recordings/
+match_data.json
+timeline.json
+previous_feedback.md
