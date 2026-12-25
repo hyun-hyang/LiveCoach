@@ -77,6 +77,13 @@ func TestContainer(t *testing.T) {
 	if len(fs) != 3 {
 		t.Fatal(fs)
 	}
+	r := review{rows: []entry{{Kind: "ChampionKill", Role: "사망", ID: new(int), Video: &position{rec.parts[1].File, 0.5}}}}
+	if n, err := r.deathClips(t.Context(), "ffmpeg", dir); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if err := exec.Command("ffprobe", "-v", "error", filepath.Join(dir, "death_000.mp4")).Run(); err != nil {
+		t.Fatal(err)
+	}
 	for i, f := range fs {
 		b, e := exec.Command("ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=width,height,nb_read_frames", "-of", "csv=p=0", f).Output()
 		t.Log(string(b))

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>전체 경기 복기 · LiveCoach</title>
+<style>
+body{background:#0b111d;color:#eef4ff;font:16px/1.6 system-ui;margin:auto;max-width:1280px;padding:3vw}
+header,a,button{color:#61e6cb}header{font-weight:700;letter-spacing:.12em}
+h1,h2{margin:.4em 0}h2{font-size:18px}main{display:grid;grid-template-columns:1.3fr 1fr;gap:20px}
+section,details{padding:18px;background:#151f30;border-radius:14px;margin:12px 0}
+video{width:100%;aspect-ratio:16/9;background:black;border-radius:8px}
+p,small{color:#b2c1d7}pre{white-space:pre-wrap;font:inherit;overflow-wrap:anywhere}
+button{border:1px solid #395565;background:#102832;padding:7px;border-radius:6px;cursor:pointer}
+button:hover,button:focus{background:#24505a}table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{text-align:left;padding:10px 4px;border-bottom:1px solid #304057}
+aside{max-height:76vh;overflow:auto}summary{cursor:pointer}
+@media(max-width:960px){main{display:block}aside{max-height:52vh}}
+</style>
+<header>LIVECOACH / 1.3</header>
+<h1>전체 경기 복기</h1>
+{{if .Last}}<b>{{.Champion}} · {{.Mode}} · {{or .Result "결과 미확인"}}</b>
+<p>마지막 관측 {{clock .Last.GameTime}}　{{.Last.Stats}}　|　10분 CS {{if .CS10}}{{.CS10.CS}} {{with .Video10}}<button data-file="{{.File}}" data-time="{{.Seconds}}">{{.File}} · {{clock .Seconds}}</button>{{else}}영상 없음{{end}}{{else}}자료 없음 · 평가 보류{{end}}</p>
+{{else}}본인 경기 기록 없음 · 평가 보류{{end}}
+<main><div>
+<section>
+{{if .Files}}<video controls preload="metadata" src="{{index .Files 0}}"></video>
+{{range .Files}}<button data-file="{{.}}">{{.}}</button> {{end}}
+{{else}}원본 영상 없음{{end}}
+<p>수집 누락 {{.Gaps}}구간<br>
+영상 위치는 추정값입니다. 창 전환이나 수집 누락으로 연결되지 않는 구간은 원본을 확인하세요.</p>
+<details><summary>파일별 게임 시각</summary>
+{{range .Segments}}{{.File}}　{{if .GameStart}}{{clock .GameStart}}{{else}}?{{end}} – {{if .GameEnd}}{{clock .GameEnd}}{{else}}?{{end}}<br>{{else}}시각 정보 없음{{end}}</details>
+</section>
+<section><h2>이전 미션</h2><pre>{{.Mission}}</pre></section>
+</div>
+<section><h2>타임라인</h2><small>약 30초 간격 기록과 주요 이벤트 · 위치를 눌러 재생</small>
+<aside><table><tr><th>게임</th><th>관측 / 이벤트</th><th>원본 위치</th></tr>
+{{range .Rows}}<tr><td>{{clock .Game}}</td><td>{{if .ID}}{{.Kind}} <b>{{.Role}}</b>{{else}}{{.Score.Stats}}{{end}}</td>
+<td>{{with .Video}}<button data-file="{{.File}}" data-time="{{.Seconds}}">{{.File}} · {{clock .Seconds}}</button>{{else}}영상 없음 / 위치 미확인{{end}}</td></tr>
+{{else}}<tr><td colspan="3">수집 기록 없음</td></tr>{{end}}</table></aside></section></main>
+<section><h2>분석 요청문</h2><pre>{{.Prompt}}</pre>
+<p>영상 속 채팅과 알림, 이전 미션 내용을 확인한 뒤 공유할 파일을 직접 선택하세요. 자동 전송되지 않습니다.</p>
+<a href="analysis_request.txt">요청문</a> · <a href="match_data.json">경기 요약</a> · <a href="timeline.json">전체 기록</a> · <a href="previous_feedback.md">이전 미션</a></section>
+<section><h2>다음 경기 미션</h2>
+<label for="mission">다음 판에서 실천할 행동 하나를 적으세요.</label>
+<p><input id="mission" maxlength="500" style="width:70%;padding:8px"> <button id="save" disabled>미션 저장</button></p>
+<small>다운로드한 previous_feedback.md를 Videos\LiveCoach 폴더에 넣어 다음 경기에서 불러오세요.</small></section>
+<script>
+const mission=document.querySelector('#mission')
+const save=document.querySelector('#save')
+mission.oninput=()=>save.disabled=!mission.value.trim()
+save.onclick=()=>{
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([mission.value.trim()],{type:'text/plain;charset=utf-8'}))
+ link.download='previous_feedback.md'
+ link.click()
+ setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+const video=document.querySelector('video')
+for(const button of document.querySelectorAll('button[data-file]')){
+ button.onclick=()=>{
+  if(!video)return
+  if(video.getAttribute('src')!==button.dataset.file) video.src=button.dataset.file
+  video.currentTime=Number(button.dataset.time||0)
+  video.play()
+  video.scrollIntoView({block:'nearest'})
+ }
+}
+</script></html>

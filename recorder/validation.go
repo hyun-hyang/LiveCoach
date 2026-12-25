@@ -74,7 +74,7 @@ func (s *sessionReport) save(dir string, interrupted bool, runErr error) error {
 	if s.mode == "t" && s.video < 57 {
 		s.warn("60초 연습 녹화 미완료 (영상 57초 미만)")
 	}
-	header := fmt.Sprintf("LiveCoach 1.1 베타 · %s · QSV 사전 검사 성공\n시도 %d회 · 확인된 MP4 %d개 · 영상 %.2f초 · 경고 %d건\n", strings.ToUpper(s.mode), s.attempts, s.files, s.video, s.warnings)
+	header := fmt.Sprintf("LiveCoach 1.3 베타 · %s · QSV 사전 검사 성공\n시도 %d회 · 확인된 MP4 %d개 · 영상 %.2f초 · 경고 %d건\n", strings.ToUpper(s.mode), s.attempts, s.files, s.video, s.warnings)
 	fmt.Print(header)
 	return os.WriteFile(filepath.Join(dir, "validation.log"), []byte(header+s.events.String()+
 		"직접 재생 확인 필요 · 화면 정지, 커서, 분할 경계, 창 전환 전후를 확인하세요.\n"), 0600)

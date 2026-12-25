@@ -34,16 +34,20 @@ type response struct {
 	ActivePlayer identity
 	AllPlayers   []struct {
 		identity
-		Scores struct{ CreepScore, Kills, Deaths, Assists *int }
+		ChampionName string
+		Scores       struct{ CreepScore, Kills, Deaths, Assists *int }
 	}
-	GameData struct{ GameTime *float64 }
-	Events   struct {
+	GameData struct {
+		GameTime *float64
+		GameMode string
+	}
+	Events struct {
 		Events []struct {
-			EventID                *int
-			EventName              string
-			EventTime              *float64
-			KillerName, VictimName string
-			Assisters              []string
+			EventID                        *int
+			EventName                      string
+			EventTime                      *float64
+			KillerName, VictimName, Result string
+			Assisters                      []string
 		}
 	}
 }
@@ -95,8 +99,10 @@ type gap struct {
 }
 type match struct {
 	timeline
-	clocks []anchor
-	seen   map[int]int
+	positions              map[float64]*position
+	mode, champion, result string
+	clocks                 []anchor
+	seen                   map[int]int
 }
 
 func (m *match) poll(c *http.Client, url string) {
@@ -128,6 +134,14 @@ func (m *match) miss() {
 func (m *match) observe(at time.Time, r response) {
 	t := *r.GameData.GameTime
 	id, s := r.player()
+	if r.GameData.GameMode != "" {
+		m.mode = r.GameData.GameMode
+	}
+	for _, p := range r.AllPlayers {
+		if (id.matches(p.RiotID) || id.matches(p.SummonerName)) && p.ChampionName != "" {
+			m.champion = p.ChampionName
+		}
+	}
 	complete := s != nil && r.Events.Events != nil
 	if s != nil {
 		m.Samples = append(m.Samples, sample{t, *s})
@@ -139,6 +153,9 @@ func (m *match) observe(at time.Time, r response) {
 		if e.EventID == nil || e.EventTime == nil || e.EventName == "" {
 			complete = false
 			continue
+		}
+		if e.EventName == "GameEnd" {
+			m.result = e.Result
 		}
 		var role string
 		switch {
@@ -189,21 +206,13 @@ func collect(ctx context.Context, c *http.Client, url string, done chan<- *match
 		}
 	}
 }
-func (m *match) save(dir string, runs []recording) {
+func (m *match) save(dir string, runs []recording) review {
 	sort.SliceStable(m.Events, func(i, j int) bool { return m.Events[i].GameTime < m.Events[j].GameTime })
 	for _, r := range runs {
 		m.link(r)
 	}
-	var last *sample
-	if n := len(m.Samples); n > 0 {
-		last = &m.Samples[n-1]
-	}
-	summary := struct {
-		Last    *sample `json:"lastObserved"`
-		Samples int     `json:"sampleCount"`
-		Events  int     `json:"eventCount"`
-		Gaps    int     `json:"gapCount"`
-	}{last, len(m.Samples), len(m.Events), len(m.Gaps)}
+	review := m.review()
+	summary := review.summary
 	if summary.Gaps > 0 {
 		fmt.Println("경기 데이터 일부 누락 · timeline.json 확인")
 	}
@@ -216,4 +225,5 @@ func (m *match) save(dir string, runs []recording) {
 			fmt.Println("경기 데이터 저장 실패", name, err)
 		}
 	}
+	return review
 }

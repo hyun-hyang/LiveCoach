@@ -2,7 +2,7 @@
 
 리그 오브 레전드 한 경기를 내 시점으로 녹화하고, 경기 후 다음 판에서 연습할 한 가지를 찾는 프로젝트입니다.
 
-**v1.2 베타**는 Windows x64와 Intel Quick Sync 환경에서 사용하는 로컬 녹화 도구입니다. 본인 CS와 KDA, 경기 이벤트를 영상과 함께 저장합니다. AI 코칭은 [개발 계획](docs/ROADMAP.md)에 있습니다.
+**v1.3 베타**는 Windows x64와 Intel Quick Sync 환경에서 사용하는 로컬 녹화 도구입니다. 본인 CS와 KDA, 경기 이벤트를 영상과 함께 저장합니다. AI 코칭은 [개발 계획](docs/ROADMAP.md)에 있습니다.
 
 ## 빌드
 
@@ -12,8 +12,8 @@ Windows x64에서 Go 1.24.4 이상과 Python 3.9 이상을 설치하고 PowerShe
 cd recorder
 python prepare_engine.py
 go test ./...
-go build -buildvcs=false -trimpath -ldflags="-s -w" -o LiveCoach12.exe .
-.\LiveCoach12.exe
+go build -buildvcs=false -trimpath -ldflags="-s -w" -o LiveCoach13.exe .
+.\LiveCoach13.exe
 ```
 
 준비 스크립트는 PyPI에서 imageio-ffmpeg 0.6.0 Windows 휠을 내려받고 휠과 FFmpeg의 SHA-256을 검증해 로컬 빌드에 필요한 engine.zip을 만듭니다. 합성 영상 테스트에는 PATH에 ffmpeg와 ffprobe가 필요합니다.
@@ -31,6 +31,15 @@ A와 T 모두 종료 시 경기 폴더에 `match_data.json`(마지막 관측값�
 T와 A 종료 후 경기 폴더의 `validation.log`에서 구간별 녹화 결과와 경고를 확인하세요. [Windows 베타 검증 절차](docs/BETA_VALIDATION.md)에 따라 분할 경계와 창 전환 전후를 직접 재생해 보세요.
 
 [녹화 제약과 조작법](recorder/README.txt) · [제품 요구사항](docs/PRD.md) · [구조](docs/ARCHITECTURE.md)
+
+## 전체 경기 복기
+
+1. 이전 미션이 있으면 녹화 전에 `%USERPROFILE%\Videos\LiveCoach\previous_feedback.md`에 UTF-8로 적습니다. 예를 들어 “10분에 CS 60개 이상”처럼 확인 가능한 조건을 넣으세요.
+2. **A**로 녹화합니다. **D**를 선택하면 동일한 전체 복기 자료와 함께 본인 사망 전 약 20초부터 이후 5초까지의 클립도 저장합니다. 원본 파일 경계에서 잘리며 키프레임에 따라 시작점이 다릅니다. 위치 미확인 이벤트와 Ctrl+C 종료 시에는 클립을 생략합니다. **T**는 녹화 테스트 전용입니다.
+3. 종료 후 경기 폴더의 **review.html**을 브라우저로 엽니다. 마지막 관측 CS·KDA, 10분 CS, 이전 미션을 확인하고 타임라인의 파일 위치를 눌러 원본을 재생하세요. 10:00 구간에 관측값이 없으면 평가를 보류합니다. 중간 연결·종료 시 기록은 수집한 범위로 한정됩니다.
+4. AI 분석을 원하면 `analysis_request.txt`의 요청문을 복사하고 `match_data.json`, `timeline.json`, 경기 폴더의 `previous_feedback.md`와 원본 `game_*.mp4`를 검토해 직접 첨부합니다. 이전 미션과 영상에 개인정보가 포함될 수 있습니다. 프로그램은 자동으로 분석하거나 파일을 보내지 않습니다.
+
+5. 복기 화면에서 다음 경기 미션 하나를 입력하고 **미션 저장**을 누릅니다. 다운로드한 파일을 1단계 경로에 같은 이름으로 저장하세요.
 
 ## 외부 구성 요소
 

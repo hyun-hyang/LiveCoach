@@ -68,6 +68,9 @@ func (m *match) gameAt(at time.Time) *float64 {
 	return &t
 }
 func (m *match) link(r recording) {
+	if m.positions == nil {
+		m.positions = map[float64]*position{}
+	}
 	for _, part := range r.parts {
 		start := r.start.Add(time.Duration(part.Start * 1e9))
 		end := r.start.Add(time.Duration(part.End * 1e9))
@@ -93,6 +96,9 @@ func (m *match) link(r recording) {
 			a, b := points[i-1], points[i]
 			if b.at.Sub(a.at) > 3*time.Second || b.game <= a.game {
 				continue
+			}
+			if a.at.Before(end) {
+				m.positions[a.game] = &position{part.File, a.at.Sub(start).Seconds()}
 			}
 			// Half-open ranges assign a boundary event to the next file.
 			j := sort.Search(len(m.Events), func(j int) bool { return m.Events[j].GameTime >= a.game })

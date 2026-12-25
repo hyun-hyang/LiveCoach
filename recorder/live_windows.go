@@ -265,7 +265,21 @@ func run(ctx context.Context, ff, dir string, report *sessionReport) error {
 			defer func() {
 				stop()
 				m := <-done
-				m.save(dir, runs)
+				r := m.save(dir, runs)
+				if report.mode != "t" {
+					if err := r.save(dir); err != nil {
+						fmt.Println("복기 저장 오류", err)
+					} else {
+						fmt.Println("전체 경기 복기 · review.html")
+					}
+					if report.mode == "d" && ctx.Err() == nil {
+						n, err := r.deathClips(ctx, ff, dir)
+						fmt.Println("사망 클립", n, "개")
+						if err != nil {
+							fmt.Println("클립 생성 오류", err)
+						}
+					}
+				}
 			}()
 		}
 		pid, last = id, h
@@ -320,13 +334,13 @@ func main() {
 		fmt.Println(licenseText)
 		return
 	}
-	fmt.Println("LiveCoach 1.2 베타 · DXGI · Intel QSV · 960×540 20fps · 무음\nDXGI는 화면에서 롤 영역을 캡처해요. 알림이나 전환 화면이 포함될 수 있어요.\n[T] 연습 모드 60초   [A] 한 경기 자동 녹화   [P] QSV 검사   [Q] 종료")
+	fmt.Println("LiveCoach 1.3 베타 · DXGI · Intel QSV · 960×540 20fps · 무음\nDXGI는 화면에서 롤 영역을 캡처해요. 알림이나 전환 화면이 포함될 수 있어요.\n[T] 연습 모드 60초   [A] 한 경기 자동 녹화   [D] 전체 복기 + 사망 클립   [P] QSV 검사   [Q] 종료")
 	input := bufio.NewScanner(os.Stdin)
 	if !input.Scan() {
 		return
 	}
 	mode := strings.ToLower(strings.TrimSpace(input.Text()))
-	if mode != "a" && mode != "t" && mode != "p" {
+	if mode != "a" && mode != "d" && mode != "t" && mode != "p" {
 		return
 	}
 	defer func() { fmt.Println("Enter로 닫기"); input.Scan() }()

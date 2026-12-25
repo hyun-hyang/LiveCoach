@@ -1,8 +1,13 @@
-LiveCoach 1.2 베타 · Windows x64 · Intel Quick Sync
-LiveCoach12.exe 하나를 실행하세요. 리플레이 설정은 필요 없습니다.
+LiveCoach 1.3 베타 · Windows x64 · Intel Quick Sync
+LiveCoach13.exe 하나를 실행하세요. 리플레이 설정은 필요 없습니다.
 P는 합성 영상으로 하드웨어 인코더를 검사합니다. T와 A도 시작 전에 이 검사를 수행합니다.
 T는 앞에 있는 롤 게임 창을 약 60초 녹화합니다. 연습 모드에서 테스트하세요.
 A는 한 경기용입니다. 실행 뒤 롤을 플레이하세요. 이미 열린 경기에도 연결합니다.
+A와 D는 종료 후 경기 폴더의 review.html에서 전체 경기를 복기할 수 있습니다.
+이전 미션은 %USERPROFILE%\Videos\LiveCoach\previous_feedback.md에 UTF-8로 저장해 두세요.
+D는 정상 종료 시 같은 원본 파일 안에서 본인 사망 전 약 20초와 이후 5초를 추가로 저장합니다.
+analysis_request.txt와 경기 JSON, 미션, 원본 영상은 내용을 검토하고 필요한 파일만 직접 공유하세요.
+게임 시각과 영상 위치는 추정값입니다. API 수집 실패 시에도 녹화를 계속하며 일부 기록이 누락될 수 있습니다.
 Q는 메뉴에서 종료합니다. 대기 또는 녹화 중에는 Ctrl+C를 한 번 누르고 종료 안내를 기다리세요.
 리플레이와 로비는 대상이 아닙니다. 롤의 로컬 Live Client API와 게임 창이 모두 확인되면 시작합니다.
 다른 창으로 전환하면 녹화를 중단하고 복귀 시 새 파일을 시작합니다. 게임 창이 닫히면 종료합니다.
@@ -20,7 +25,7 @@ game_001.log 등에서 영상 길이, 프레임 수, 가능한 경우 FFmpeg의 
 CPU는 전체 논리 프로세서 기준 추정치입니다. 실제 게임 FPS는 롤 Ctrl+F로 녹화 전후 같은 장면에서 비교하세요.
 Windows 실기 및 HD 530 동작은 미검증입니다. QSV 초기화 실패 시 오류 내용을 확인하세요.
 Go 1.24.4 빌드
-GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o LiveCoach12.exe .
+GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o LiveCoach13.exe .
 Riot CA https://static.developer.riotgames.com/docs/lol/riotgames.pem (프로그램 내부에서만 사용)
 FFmpeg 7.1, copyright FFmpeg developers, GPLv3 (LICENSE.txt)
 https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
