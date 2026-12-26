@@ -210,7 +210,8 @@ finished:
 	}
 	return elapsed, nil
 }
-func run(ctx context.Context, ff, dir string, report *sessionReport) error {
+func run(ctx context.Context, ff, root string, report *sessionReport, auto *session) (runErr error) {
+	var dir string
 	c := localClient()
 	const api = "https://127.0.0.1:2999/liveclientdata/"
 	var runs []recording
@@ -226,6 +227,12 @@ func run(ctx context.Context, ff, dir string, report *sessionReport) error {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(700 * time.Millisecond):
+		}
+		if auto != nil && pid == 0 {
+			if present, err := clientPresent(); err == nil && auto.expired(time.Now(), present) {
+				fmt.Println("롤 클라이언트 대기 종료")
+				return nil
+			}
 		}
 		if last != 0 && owner(last) != pid {
 			if !isGame(pid) {
@@ -259,6 +266,25 @@ func run(ctx context.Context, ff, dir string, report *sessionReport) error {
 			continue
 		}
 		if pid == 0 {
+			var err error
+			dir, err = os.MkdirTemp(root, time.Now().Format("20060102-150405-"))
+			if err != nil {
+				return err
+			}
+			fmt.Println("저장 위치", dir)
+			defer func() {
+				if err := report.save(dir, ctx.Err() != nil, runErr); err != nil {
+					fmt.Println("검증 로그 저장 실패", err)
+				} else {
+					fmt.Println("검증 결과", filepath.Join(dir, "validation.log"))
+				}
+				if auto == nil && report.attempts > 0 {
+					exec.Command(filepath.Join(os.Getenv("SystemRoot"), "explorer.exe"), dir).Start()
+				}
+			}()
+			if auto != nil {
+				auto.expired(time.Now(), true)
+			}
 			dataCtx, stop := context.WithCancel(ctx)
 			done := make(chan *match, 1)
 			go collect(dataCtx, c, api+"allgamedata", done)
@@ -334,16 +360,29 @@ func main() {
 		fmt.Println(licenseText)
 		return
 	}
-	fmt.Println("LiveCoach 1.3 베타 · DXGI · Intel QSV · 960×540 20fps · 무음\nDXGI는 화면에서 롤 영역을 캡처해요. 알림이나 전환 화면이 포함될 수 있어요.\n[T] 연습 모드 60초   [A] 한 경기 자동 녹화   [D] 전체 복기 + 사망 클립   [P] QSV 검사   [Q] 종료")
-	input := bufio.NewScanner(os.Stdin)
-	if !input.Scan() {
-		return
+	mode := "a"
+	var auto *session
+	if len(os.Args) == 2 && os.Args[1] == "--auto" {
+		lock, err := lockRecorder()
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		defer syscall.CloseHandle(lock)
+		auto = &session{}
+		fmt.Println("LiveCoach · 매 경기 자동 녹화")
+	} else {
+		fmt.Println("LiveCoach 1.3 베타 · DXGI · Intel QSV · 960×540 20fps · 무음\nDXGI는 화면에서 롤 영역을 캡처해요. 알림이나 전환 화면이 포함될 수 있어요.\n[T] 연습 모드 60초   [A] 한 경기 자동 녹화   [D] 전체 복기 + 사망 클립   [P] QSV 검사   [Q] 종료")
+		input := bufio.NewScanner(os.Stdin)
+		if !input.Scan() {
+			return
+		}
+		mode = strings.ToLower(strings.TrimSpace(input.Text()))
+		if mode != "a" && mode != "d" && mode != "t" && mode != "p" {
+			return
+		}
+		defer func() { fmt.Println("Enter로 닫기"); input.Scan() }()
 	}
-	mode := strings.ToLower(strings.TrimSpace(input.Text()))
-	if mode != "a" && mode != "d" && mode != "t" && mode != "p" {
-		return
-	}
-	defer func() { fmt.Println("Enter로 닫기"); input.Scan() }()
 	ff, e := engine()
 	if e != nil {
 		fmt.Println(e)
@@ -369,27 +408,16 @@ func main() {
 		fmt.Println(e)
 		return
 	}
-	dir, e := os.MkdirTemp(root, time.Now().Format("20060102-150405-"))
-	if e != nil {
-		fmt.Println(e)
-		return
-	}
-	fmt.Println("저장 위치", dir)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
-	report := sessionReport{start: time.Now(), mode: mode}
-	e = run(ctx, ff, dir, &report)
-	interrupted := ctx.Err() != nil
-	cancel()
-	if e != nil {
-		fmt.Println(e)
-	}
-	if err := report.save(dir, interrupted, e); err != nil {
-		fmt.Println("검증 로그 저장 실패", err)
-	} else {
-		fmt.Println("검증 결과", filepath.Join(dir, "validation.log"))
-	}
-	if report.attempts > 0 {
-		exec.Command(filepath.Join(os.Getenv("SystemRoot"), "explorer.exe"), dir).Start()
+	for {
+		report := sessionReport{start: time.Now(), mode: mode}
+		if err := run(ctx, ff, root, &report, auto); err != nil {
+			fmt.Println(err)
+			return
+		}
+		if auto == nil || ctx.Err() != nil || !auto.missing.IsZero() {
+			return
+		}
 	}
 }

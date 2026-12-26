@@ -1,0 +1,23 @@
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestSession(t *testing.T) {
+	var s session
+	start := time.Unix(100, 0)
+	for _, step := range []struct {
+		sec              int
+		present, expired bool
+	}{
+		{0, false, false}, {599, false, false}, {600, false, true},
+		{601, true, false}, {602, false, false}, {613, false, false}, {614, true, false},
+		{620, false, false}, {632, false, true},
+	} {
+		if s.expired(start.Add(time.Duration(step.sec)*time.Second), step.present) != step.expired {
+			t.Fatal(step)
+		}
+	}
+}
