@@ -34,22 +34,8 @@ func front() uintptr {
 	return h
 }
 func isGame(pid uint32) bool {
-	if pid == 0 {
-		return false
-	}
-	s, e := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
-	if e != nil {
-		return false
-	}
-	defer syscall.CloseHandle(s)
-	var p syscall.ProcessEntry32
-	p.Size = uint32(unsafe.Sizeof(p))
-	for e = syscall.Process32First(s, &p); e == nil; e = syscall.Process32Next(s, &p) {
-		if p.ProcessID == pid {
-			return strings.EqualFold(syscall.UTF16ToString(p.ExeFile[:]), "League of Legends.exe")
-		}
-	}
-	return false
+	state, _ := scanLeague(pid)
+	return state.foreground || gameImage(pid)
 }
 func command(ff string, area region, prefix string) *exec.Cmd {
 	cmd := exec.Command(ff, arguments(area, prefix)...)
@@ -78,7 +64,7 @@ func probe(ff string) error {
 	}
 	return nil
 }
-func clip(ctx context.Context, ff, dir string, h uintptr, pid uint32, index int, limit time.Duration, report *sessionReport, rec *recording) (time.Duration, error) {
+func clip(ctx context.Context, ff, dir string, h uintptr, pid uint32, index int, limit time.Duration, report *sessionReport, rec *recording, status func(string)) (time.Duration, error) {
 	prefix := fmt.Sprintf("game_%03d", index)
 	g := bounds(h)
 	area, err := source(g)
@@ -157,6 +143,9 @@ loop:
 			break loop
 		case frames := <-beats:
 			if frames > lastFrames {
+				if lastFrames == 0 {
+					status("녹화 중 · 첫 인코딩 프레임 확인")
+				}
 				lastFrames = frames
 				lastAdvance = time.Now()
 			}
@@ -210,7 +199,7 @@ finished:
 	}
 	return elapsed, nil
 }
-func run(ctx context.Context, ff, root string, report *sessionReport, auto *session) (runErr error) {
+func run(ctx context.Context, ff, root string, report *sessionReport, auto *session, status func(string)) (runErr error) {
 	var dir string
 	c := localClient()
 	const api = "https://127.0.0.1:2999/liveclientdata/"
@@ -228,12 +217,6 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 			return nil
 		case <-time.After(700 * time.Millisecond):
 		}
-		if auto != nil && pid == 0 {
-			if present, err := clientPresent(); err == nil && auto.expired(time.Now(), present) {
-				fmt.Println("롤 클라이언트 대기 종료")
-				return nil
-			}
-		}
 		if last != 0 && owner(last) != pid {
 			if !isGame(pid) {
 				return nil
@@ -249,7 +232,25 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 		}
 		h := front()
 		id := owner(h)
-		if h == 0 || id == 0 || pid != 0 && pid != id || !isGame(id) {
+		state, scanErr := scanLeague(id)
+		if !state.foreground && gameImage(id) {
+			state.game = true
+			state.foreground = true
+		}
+		if auto != nil && pid == 0 && scanErr == nil && auto.expired(time.Now(), state.game || state.client) {
+			status("롤 클라이언트 대기 종료")
+			return nil
+		}
+		if !state.foreground {
+			if scanErr != nil {
+				status("롤 프로세스 조회 실패 · " + scanErr.Error())
+			} else {
+				status(state.waitReason())
+			}
+			continue
+		}
+		if pid != 0 && pid != id {
+			status("이전 경기 창 종료 대기")
 			continue
 		}
 		if pid == 0 {
@@ -258,11 +259,12 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 					report.event("Live Client API 대기")
 					waitingAPI = true
 				}
-				fmt.Println("Live Client API 대기", e)
+				status("게임 창 확인 · Live Client API 대기 · " + e.Error())
 				continue
 			}
 		}
 		if front() != h || owner(h) != id {
+			status("경기 확인 중 포커스 변경 · 롤 창으로 돌아가세요")
 			continue
 		}
 		if pid == 0 {
@@ -321,12 +323,13 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 		report.attempts++
 		count := report.attempts
 		report.event("게임 창 확인 · game_%03d 시작 시도", count)
-		fmt.Println("녹화 시작", count)
+		status(fmt.Sprintf("게임 창 및 API 확인 · 녹화 시작 시도 %d", count))
 		var rec recording
-		d, e := clip(ctx, ff, dir, h, id, count, limit, report, &rec)
+		d, e := clip(ctx, ff, dir, h, id, count, limit, report, &rec, status)
 		runs = append(runs, rec)
 		used += d
 		if e != nil {
+			status(fmt.Sprintf("녹화 구간 %d 오류 · %v", count, e))
 			report.warn(fmt.Sprintf("game_%03d 녹화 오류 · 구간 로그 및 콘솔 확인", count))
 			if ctx.Err() != nil || !isGame(pid) {
 				return nil
@@ -345,7 +348,7 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 			return nil
 		}
 		report.event("창 전환 또는 화면 크기 변경 · 재개 대기")
-		fmt.Println("창 전환 또는 화면 크기 변경 · 같은 게임으로 돌아가면 새 파일로 녹화")
+		status("창 전환 또는 화면 크기 변경 · 같은 게임으로 돌아가면 새 파일로 녹화")
 	}
 }
 func main() {
@@ -408,13 +411,36 @@ func main() {
 		fmt.Println(e)
 		return
 	}
+	diagnostic, err := os.CreateTemp(root, "detection-*.log")
+	if err == nil {
+		defer diagnostic.Close()
+		fmt.Println("감지 기록", diagnostic.Name())
+	} else {
+		fmt.Println("감지 기록 생성 실패", err)
+	}
+	last := ""
+	status := func(msg string) {
+		if last == msg {
+			return
+		}
+		last = msg
+		fmt.Println(msg)
+		if diagnostic != nil {
+			fmt.Fprintln(diagnostic, time.Now().Format("15:04:05"), msg)
+		}
+	}
+	status("QSV 검사 성공 · 경기 감지 시작")
+	defer status("프로그램 종료")
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	for {
 		report := sessionReport{start: time.Now(), mode: mode}
-		if err := run(ctx, ff, root, &report, auto); err != nil {
-			fmt.Println(err)
+		if err := run(ctx, ff, root, &report, auto, status); err != nil {
+			status("녹화 오류 · " + err.Error())
 			return
+		}
+		if report.attempts > 0 {
+			status(fmt.Sprintf("녹화 구간 처리 완료 · MP4 %d개 · %.1f초", report.files, report.video))
 		}
 		if auto == nil || ctx.Err() != nil || !auto.missing.IsZero() {
 			return

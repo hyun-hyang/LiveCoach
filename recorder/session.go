@@ -23,3 +23,16 @@ func (s *session) expired(now time.Time, present bool) bool {
 	}
 	return now.Sub(s.missing) >= grace
 }
+
+type leagueState struct{ client, game, foreground bool }
+
+func (s leagueState) waitReason() string {
+	switch {
+	case s.game:
+		return "경기 프로세스 확인 · 롤 게임 창을 맨 앞으로 가져오세요"
+	case s.client:
+		return "클라이언트 확인 · 경기 프로세스 대기"
+	default:
+		return "롤 클라이언트 및 경기 프로세스가 보이지 않습니다"
+	}
+}

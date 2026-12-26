@@ -11,6 +11,9 @@ LiveCoach 자동 녹화 (Windows x64 · Intel Quick Sync)
 엔진 검사나 녹화 재시도가 최종 실패하면 종료합니다. 직접 실행해 P로 검사하세요.
 실행 인수 --auto는 롤을 실행하지 않고 자동 대기만 합니다.
 
+QSV 검사 후 %USERPROFILE%\Videos\LiveCoach에 실행별 detection-*.log를 남깁니다.
+게임 창 감지와 첫 인코딩 프레임 확인 여부를 기록합니다. 경기 종료 후 validation.log도 확인하세요.
+
 직접 실행 시
 LiveCoach 1.3 베타 · Windows x64 · Intel Quick Sync
 LiveCoach13.exe 하나를 실행하세요. 리플레이 설정은 필요 없습니다.

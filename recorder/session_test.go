@@ -21,3 +21,17 @@ func TestSession(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitReason(t *testing.T) {
+	seen := map[string]bool{}
+	for _, s := range []leagueState{{}, {client: true}, {game: true}} {
+		reason := s.waitReason()
+		if reason == "" || seen[reason] {
+			t.Fatal(reason)
+		}
+		seen[reason] = true
+	}
+	if (leagueState{client: true, game: true}).waitReason() != (leagueState{game: true}).waitReason() {
+		t.Fatal("game should take precedence")
+	}
+}
