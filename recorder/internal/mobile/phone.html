@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LiveCoach · 경기 복기</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:1380px;padding:clamp(16px,3vw,42px);background:#09101b;color:#edf3fc;font:16px/1.6 system-ui;word-break:keep-all;overflow-wrap:anywhere}
+header,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;color:#65e3c8;letter-spacing:.12em}
+button,select{font:inherit;cursor:pointer;color:inherit;border:1px solid #334560;background:#152237;padding:9px 14px;border-radius:10px;min-height:44px;max-width:100%}
+button:hover,button.active{background:#66e1c6;color:#071622}
+button:disabled{color:#97a5b9;background:transparent;cursor:default}
+main{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(310px,1fr);gap:24px;align-items:start}
+article{position:sticky;top:18px;min-width:0}
+video{display:block;width:100%;max-height:65vh;background:black;aspect-ratio:16/10;border-radius:14px;margin-bottom:14px}
+section{background:#131f31;padding:20px;border-radius:14px;margin-bottom:14px}
+h1{font-size:clamp(22px,3vw,32px);margin-bottom:0}h2{font-size:17px;color:#65e3c8;margin:0 0 10px}
+p,small{color:#b1c2d9}#feedback{white-space:pre-wrap}#events button{width:100%;margin-top:6px;text-align:left}
+@media(max-width:850px){main{display:block}article{position:static;margin-bottom:18px}select{width:100%}}
+</style>
+<header><strong>LIVECOACH</strong><select id="games" aria-label="최근 10경기"></select></header>
+<p id="notice" role="status">경기 기록을 확인하고 있어요.</p>
+<div id="review" hidden>
+<h1 id="title"></h1><p id="stats"></p>
+<main>
+<article><video controls playsinline preload="metadata"></video>
+<nav id="parts"></nav><small id="resume"></small></article>
+<aside>
+<section id="mission"><h2>다음 경기 숙제</h2><div id="goal"></div></section>
+<section><h2>코칭 피드백</h2><div id="feedback"></div></section>
+<section><h2>원본으로 이동</h2><div id="events"></div></section>
+</aside></main></div>
+<script>
+const $=id=>document.getElementById(id), player=document.querySelector('video')
+const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
+let games=[],game,file,lastSave=0
+const [requested,part,time]=location.hash.slice(1).split('/')
+function button(parent,label,action){
+ const b=document.createElement('button')
+ b.textContent=label;b.onclick=action;$(parent).append(b);return b
+}
+function save(){
+ if(!game||!file||!player.readyState||player.ended)return
+ lastSave=Date.now()
+ fetch('/'+game.id+'/resume',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file,seconds:player.currentTime}),keepalive:true})
+ .then(r=>{if(!r.ok)throw Error();$('resume').textContent='이어보기 저장됨'})
+ .catch(()=>$('resume').textContent='재생 위치 저장 실패')
+}
+player.onpause=save
+player.ontimeupdate=()=>{if(!player.paused&&Date.now()-lastSave>5000)save()}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save()})
+function play(name,seconds=0,auto=true){
+ if(!name)return
+ file=name
+ player.src='/'+game.id+'/'+file
+ player.onloadedmetadata=()=>{if(seconds>0)player.currentTime=seconds}
+ if(auto)player.play().catch(()=>$('resume').textContent='재생 버튼을 눌러주세요.')
+ for(const b of $('parts').children)b.classList.toggle('active',b.dataset.file===file)
+}
+player.onended=()=>{
+ const i=game.files.indexOf(file)
+ if(i>=0&&game.files[i+1])play(game.files[i+1])
+}
+function coaching(){
+ $('feedback').textContent=game.feedback||'텍스트 피드백 대기 중'
+ $('parts').replaceChildren()
+ game.files.forEach((f,i)=>button('parts','원본 '+(i+1),()=>play(f)).dataset.file=f)
+ const b=button('parts',game.coach?'코칭 영상':'코칭 영상 대기 중',()=>play('coach.mp4'))
+ b.disabled=!game.coach;b.dataset.file='coach.mp4'
+ for(const el of $('parts').children)el.classList.toggle('active',el.dataset.file===file)
+}
+function select(g,initial=false){
+ game=g;file=null;player.removeAttribute('src');player.load()
+ $('games').value=g.id
+ history.replaceState(null,'','#'+g.id)
+ $('review').hidden=false
+ const s=g.summary,l=s.lastObserved
+ $('title').textContent=(s.champion||'챔피언 미확인')+' · '+({Win:'승리',Lose:'패배'}[s.result]||s.result||'결과 미확인')
+ $('stats').textContent=(l?clock(l.gameTime)+' 기준　'+l.kills+' / '+l.deaths+' / '+l.assists+'　CS '+l.creepScore:'개인 통계 누락')+(s.gapCount?' · 일부 기록 누락':'')
+ $('mission').hidden=!s.Mission?.Goal
+ $('goal').textContent=[s.Mission?.Goal,s.Action].filter(Boolean).join(' · ')
+ coaching()
+ $('events').replaceChildren()
+ for(const e of s.highlights||[]){
+ const v=e.video,ok=v&&g.files.includes(v.file)
+ const label=({killer:'처치',victim:'사망',assist:'도움'})[e.playerRole]||e.name
+ button('events',clock(e.gameTime)+'　'+label+(ok?'　▶':' · 영상 없음'),()=>{play(v.file,v.seconds);player.scrollIntoView({block:'nearest'})}).disabled=!ok
+ }
+ if(!$('events').children.length)$('events').textContent='기록된 장면 없음'
+ const pos=initial&&g.id===requested&&g.files.includes(part)&&Number(time)>=0&&isFinite(Number(time))?{file:part,seconds:Number(time)}:g.resume
+ $('resume').textContent=pos?'이어보기 · '+clock(pos.seconds):g.files.length?'':'원본 영상 없음'
+ if(initial&&part&&pos&&pos.file===part)player.addEventListener('seeked',save,{once:true})
+ play(pos?.file||g.files[0]||(g.coach?'coach.mp4':null),pos?.seconds||0,false)
+}
+$('games').onchange=()=>select(games.find(g=>g.id===$('games').value))
+async function refresh(){
+ try{
+ const r=await fetch('/games')
+ if(!r.ok)throw Error()
+ games=await r.json()||[]
+ $('notice').textContent=games.length?'':'경기가 끝나고 전송이 완료되면 여기에 표시돼요.'
+ if(game&&!games.some(g=>g.id===game.id))games.push(game)
+ $('games').replaceChildren(...games.map(g=>new Option(g.id.slice(4,6)+'월 '+g.id.slice(6,8)+'일 '+g.id.slice(9,11)+':'+g.id.slice(11,13)+' · '+(g.summary.champion||'미확인'),g.id)))
+ if(!game&&games.length){
+ const target=games.find(g=>g.id===requested)
+ if(requested&&!target){$('notice').textContent='선택한 경기 전송 대기 중 · 목록에서 다른 경기를 선택할 수 있어요.';$('games').selectedIndex=-1}
+ else select(target||games[0],true)
+ }else if(game){
+ $('games').value=game.id
+ const updated=games.find(g=>g.id===game.id)
+ if(updated.coach!==game.coach||updated.feedback!==game.feedback){game=updated;coaching()}
+ }
+ }catch{$('notice').textContent='서버 연결을 확인하세요. 잠시 후 다시 시도합니다.'}
+ finally{setTimeout(refresh,10000)}
+}
+refresh()
+</script></html>

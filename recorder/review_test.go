@@ -53,23 +53,47 @@ func TestReviewPackage(t *testing.T) {
 func TestTenMinuteReview(t *testing.T) {
 	start := time.Now()
 	m := match{clocks: []anchor{{start, 599}, {start.Add(time.Second), 600}, {start.Add(2 * time.Second), 601}}}
-	m.Samples = []sample{{599, scores{CS: 59}}}
+	m.Samples = []sample{{GameTime: 599, scores: scores{CS: 59}}}
 	if m.review().CS10 != nil {
 		t.Fatal("early game")
 	}
-	m.Samples = append(m.Samples, sample{600, scores{CS: 60}})
+	m.Samples = append(m.Samples, sample{GameTime: 600, scores: scores{CS: 60}})
 	if r := m.review(); r.CS10 == nil || r.Video10 != nil {
 		t.Fatal(r)
 	}
 	rec := recording{start: start, stop: start.Add(2 * time.Second)}
 	rec.read("game_001_000.mp4,0,1")
 	rec.read("game_001_001.mp4,1,2")
-	m.link(rec)
+	m.link(testVideos(t, "game_001_000.mp4", "game_001_001.mp4"), rec)
 	r := m.review()
 	if r.Video10 == nil || *r.Video10 != (position{"game_001_001.mp4", 0}) {
 		t.Fatal(r)
 	}
 	if err := r.save(t.TempDir()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPracticeReviewDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	m := match{practice: true}
+	m.miss(time.Now(), "api_unavailable")
+	m.miss(time.Now(), "incomplete_events")
+	m.Events = []event{{ID: 0, Name: "ChampionKill", Role: "assist", GameTime: 5}, {ID: 1, Name: "DragonKill", GameTime: 10}}
+	r := m.save(dir, nil)
+	if err := r.save(dir); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "review.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"60초 테스트 복기", "게임 API 연결 실패 1회", "이벤트 정보 누락 1회", "내 어시스트", "드래곤 처치", "시각 관측 누락"} {
+		if !strings.Contains(string(b), want) {
+			t.Error(want)
+		}
+	}
+	if strings.Contains(string(b), `id="mission"`) || r.Mission.Next != 0 {
+		t.Error("practice proposed mission")
 	}
 }

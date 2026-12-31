@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
-
 	"errors"
 	"fmt"
 	"html/template"
@@ -37,21 +36,27 @@ func (r *review) save(dir string) error {
 	}
 	write := func(name string, data []byte) { record(os.WriteFile(filepath.Join(dir, name), data, 0600)) }
 	mission, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "previous_feedback.md"))
-	r.Mission = strings.TrimSpace(string(mission))
+	r.Feedback = strings.TrimSpace(string(mission))
 	if err != nil && !os.IsNotExist(err) {
 		record(err)
-		r.Mission = "이전 미션 읽기 실패 · 평가 보류"
+		r.Feedback = "이전 미션 읽기 실패 · 평가 보류"
 	}
-	if r.Mission == "" {
-		r.Mission = "이전 미션 없음 · 평가 보류"
+	if r.Feedback == "" {
+		r.Feedback = "이전 미션 없음 · 평가 보류"
 	}
-	write("previous_feedback.md", []byte(r.Mission))
+	write("previous_feedback.md", []byte(r.Feedback))
+	write("coach.txt", []byte(prompt))
 	write("analysis_request.txt", []byte(prompt))
 	files, err := filepath.Glob(filepath.Join(dir, "game_*.mp4"))
 	record(err)
-	for i, f := range files {
-		files[i] = filepath.Base(f)
+	valid := files[:0]
+	for _, f := range files {
+		name := filepath.Base(f)
+		if usableVideo(dir, name) {
+			valid = append(valid, name)
+		}
 	}
+	files = valid
 	var rows []entry
 	next := 0.0
 	for _, e := range r.rows {
@@ -63,7 +68,7 @@ func (r *review) save(dir string) error {
 		}
 		rows = append(rows, e)
 	}
-	t, err := template.New("review").Funcs(template.FuncMap{"clock": clock}).Parse(page)
+	t, err := template.New("review").Funcs(template.FuncMap{"clock": clock, "failureName": failureName}).Parse(page)
 	if err == nil {
 		var out bytes.Buffer
 		err = t.Execute(&out, struct {

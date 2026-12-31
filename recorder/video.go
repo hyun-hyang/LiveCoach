@@ -2,6 +2,8 @@ package main
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,6 +43,30 @@ func (r *recording) read(line string) {
 	}
 }
 
+func usableVideo(dir, name string) bool {
+	if filepath.Base(name) != name || !strings.HasSuffix(name, ".mp4") {
+		return false
+	}
+	info, err := os.Lstat(filepath.Join(dir, name))
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+}
+
+func synced(a, b anchor) bool {
+	elapsed := b.at.Sub(a.at).Seconds()
+	game := b.game - a.game
+	return elapsed > 0 && elapsed <= 3 && game > 0 && math.Abs(elapsed-game) <= 0.75
+}
+
+// A known game clock with no corresponding segment means a recording gap.
+func (m *match) videoGap(sec float64) string {
+	for i, p := range m.clocks {
+		if p.game == sec || i > 0 && m.clocks[i-1].game < sec && sec < p.game && synced(m.clocks[i-1], p) {
+			return "no_video"
+		}
+	}
+	return "clock_unavailable"
+}
+
 // Interpolate nearby observations, allowing short extrapolation at shutdown.
 func (m *match) gameAt(at time.Time) *float64 {
 	c := m.clocks
@@ -54,6 +80,15 @@ func (m *match) gameAt(at time.Time) *float64 {
 	if i == 0 || i == len(c) {
 		p := c[max(0, i-1)]
 		dt := at.Sub(p.at).Seconds()
+		if len(c) >= 2 {
+			edge := 0
+			if i == len(c) {
+				edge = len(c) - 2
+			}
+			if !synced(c[edge], c[edge+1]) {
+				return nil
+			}
+		}
 		if math.Abs(dt) > 2 {
 			return nil
 		}
@@ -61,17 +96,20 @@ func (m *match) gameAt(at time.Time) *float64 {
 		return &t
 	}
 	a, b := c[i-1], c[i]
-	if b.at.Sub(a.at) > 3*time.Second || b.game < a.game {
+	if !synced(a, b) {
 		return nil
 	}
 	t := a.game + (b.game-a.game)*float64(at.Sub(a.at))/float64(b.at.Sub(a.at))
 	return &t
 }
-func (m *match) link(r recording) {
+func (m *match) link(dir string, r recording) {
 	if m.positions == nil {
 		m.positions = map[float64]*position{}
 	}
 	for _, part := range r.parts {
+		if !usableVideo(dir, part.File) {
+			continue
+		}
 		start := r.start.Add(time.Duration(part.Start * 1e9))
 		end := r.start.Add(time.Duration(part.End * 1e9))
 		if end.After(r.stop) {
@@ -94,7 +132,7 @@ func (m *match) link(r recording) {
 		}
 		for i := 1; i < len(points); i++ {
 			a, b := points[i-1], points[i]
-			if b.at.Sub(a.at) > 3*time.Second || b.game <= a.game {
+			if !synced(a, b) {
 				continue
 			}
 			if a.at.Before(end) {

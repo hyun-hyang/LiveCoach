@@ -9,6 +9,7 @@ import (
 )
 
 type sessionReport struct {
+	desktop                   bool
 	start                     time.Time
 	mode                      string
 	events                    strings.Builder

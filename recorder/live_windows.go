@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"livecoach/internal/mobile"
 )
 
 var user = syscall.NewLazyDLL("user32.dll")
@@ -44,7 +46,9 @@ func command(ff string, area region, prefix string) *exec.Cmd {
 }
 func probe(ff string) error {
 	cmd := command(ff, region{}, "")
-	cmd.Stderr = os.Stderr
+	if _, err := os.Stderr.Stat(); err == nil {
+		cmd.Stderr = os.Stderr
+	}
 	var out strings.Builder
 	cmd.Stdout = &out
 	if e := cmd.Start(); e != nil {
@@ -217,6 +221,9 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 			return nil
 		case <-time.After(700 * time.Millisecond):
 		}
+		if pid == 0 && auto.driveEnded() {
+			return nil
+		}
 		if last != 0 && owner(last) != pid {
 			if !isGame(pid) {
 				return nil
@@ -280,12 +287,20 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 				} else {
 					fmt.Println("검증 결과", filepath.Join(dir, "validation.log"))
 				}
-				if auto == nil && report.attempts > 0 {
+				if !report.desktop && auto == nil && report.attempts > 0 {
 					exec.Command(filepath.Join(os.Getenv("SystemRoot"), "explorer.exe"), dir).Start()
 				}
 			}()
 			if auto != nil {
 				auto.expired(time.Now(), true)
+			}
+			var publish func() bool
+			server := auto.serverURL(report.mode)
+			if server != "" {
+				publish = mobile.Start(ctx, dir)
+				status("개인 서버 전송 시작 · 경기 종료 후 공개")
+			} else if report.mode != "t" && (auto == nil || auto.drive == nil) && os.Getenv("LIVECOACH_SERVER") != "" {
+				status("서버 설정 오류 · 로컬 저장만 사용")
 			}
 			dataCtx, stop := context.WithCancel(ctx)
 			done := make(chan *match, 1)
@@ -293,19 +308,45 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 			defer func() {
 				stop()
 				m := <-done
+				m.practice = report.mode == "t"
 				r := m.save(dir, runs)
-				if report.mode != "t" {
-					if err := r.save(dir); err != nil {
-						fmt.Println("복기 저장 오류", err)
+				r.Server = server
+				if auto != nil && auto.drive != nil {
+					r.Drive = true
+					text := m.driveReport()
+					auto.pending.Add(1)
+					go func() { defer auto.pending.Done(); auto.drive.upload(dir, text) }()
+				}
+
+				if err := r.save(dir); err != nil {
+					report.warn("복기 저장 오류 · " + err.Error())
+				} else {
+					fmt.Println("전체 경기 복기 · review.html")
+				}
+				if publish != nil {
+					status("PC 복기 저장 완료 · 서버 전송 마무리 중")
+					if auto != nil {
+						auto.pending.Add(1)
+						go func() {
+							defer auto.pending.Done()
+							if publish() {
+								fmt.Println("서버 복기 준비 완료", dir)
+							} else {
+								fmt.Println("서버 전송 미완료 · 로컬 파일 확인", dir)
+							}
+						}()
+					} else if publish() {
+						status("PC · 폰 복기 준비 완료")
 					} else {
-						fmt.Println("전체 경기 복기 · review.html")
+						report.warn("서버 전송 미완료 · 로컬 파일 확인")
+						status("서버 전송 미완료 · 로컬 파일 확인")
 					}
-					if report.mode == "d" && ctx.Err() == nil {
-						n, err := r.deathClips(ctx, ff, dir)
-						fmt.Println("사망 클립", n, "개")
-						if err != nil {
-							fmt.Println("클립 생성 오류", err)
-						}
+				}
+				if report.mode == "d" && ctx.Err() == nil {
+					n, err := r.deathClips(ctx, ff, dir)
+					fmt.Println("사망 클립", n, "개")
+					if err != nil {
+						fmt.Println("클립 생성 오류", err)
 					}
 				}
 			}()
@@ -351,6 +392,9 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 		status("창 전환 또는 화면 크기 변경 · 같은 게임으로 돌아가면 새 파일로 녹화")
 	}
 }
+
+var launchMode = "console"
+
 func main() {
 	syscall.NewLazyDLL("kernel32.dll").NewProc("SetConsoleOutputCP").Call(65001)
 	dpi := user.NewProc("SetProcessDpiAwarenessContext")
@@ -359,13 +403,32 @@ func main() {
 	} else {
 		user.NewProc("SetProcessDPIAware").Call()
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--coach" {
+		if len(os.Args) != 4 {
+			fmt.Println("LiveCoach.exe --coach 경기폴더 로컬모델")
+			os.Exit(2)
+		}
+		if err := coach(os.Args[2], os.Args[3]); err != nil {
+			fmt.Println("AI 복기 실패", err)
+			os.Exit(1)
+		}
+		fmt.Println("AI 통계 복기 저장 완료 · feedback.txt")
+		return
+	}
+	if (len(os.Args) == 1 && launchMode == "desktop") || (len(os.Args) == 2 && os.Args[1] == "--desktop") {
+		if err := desktop(); err != nil {
+			fmt.Println(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--license" {
 		fmt.Println(licenseText)
 		return
 	}
 	mode := "a"
 	var auto *session
-	if len(os.Args) == 2 && os.Args[1] == "--auto" {
+	driveMode := len(os.Args) == 2 && os.Args[1] == "--drive"
+	if driveMode || (len(os.Args) == 2 && os.Args[1] == "--auto") {
 		lock, err := lockRecorder()
 		if err != nil {
 			fmt.Println(err)
@@ -433,6 +496,37 @@ func main() {
 	defer status("프로그램 종료")
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	if driveMode {
+		exe, err := os.Executable()
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		config, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "drive-url.txt"))
+		if err != nil {
+			fmt.Println("실행 파일 옆에 drive-url.txt가 필요합니다.")
+			return
+		}
+		fmt.Println("QR 승인 시 최대 6시간 동안 통계와 원본 MP4를 운영자 개인 Drive에 전송합니다. Ctrl+C로 종료하세요.")
+		paired := pair(ctx, string(config), func(link string) {
+			exec.Command(filepath.Join(os.Getenv("SystemRoot"), "explorer.exe"), link).Start()
+		})
+		if paired == nil {
+			return
+		}
+		auto.drive = watchDrive(paired)
+		defer auto.drive.close()
+		// Isolate local missions and notes across different QR approvals.
+		root, err = os.MkdirTemp(root, "Drive-")
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		fmt.Println("Drive 승인 완료 ·", paired.until.Format("15:04:05"), "까지 · 저장 위치", root)
+	}
+	if auto != nil {
+		defer auto.pending.Wait()
+	}
 	for {
 		report := sessionReport{start: time.Now(), mode: mode}
 		if err := run(ctx, ff, root, &report, auto, status); err != nil {
@@ -442,7 +536,7 @@ func main() {
 		if report.attempts > 0 {
 			status(fmt.Sprintf("녹화 구간 처리 완료 · MP4 %d개 · %.1f초", report.files, report.video))
 		}
-		if auto == nil || ctx.Err() != nil || !auto.missing.IsZero() {
+		if auto == nil || ctx.Err() != nil || auto.driveEnded() || !auto.missing.IsZero() {
 			return
 		}
 	}

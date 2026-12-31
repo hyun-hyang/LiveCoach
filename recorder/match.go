@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -20,10 +21,12 @@ type scores struct {
 	Assists int `json:"assists"`
 }
 type sample struct {
-	GameTime float64 `json:"gameTime"`
+	ObservedAt *time.Time `json:"observedAt,omitempty"`
+	GameTime   float64    `json:"gameTime"`
 	scores
 }
 type event struct {
+	Gap      string    `json:"videoGap,omitempty"`
 	ID       int       `json:"id"`
 	Name     string    `json:"name"`
 	GameTime float64   `json:"gameTime"`
@@ -34,8 +37,8 @@ type response struct {
 	ActivePlayer identity
 	AllPlayers   []struct {
 		identity
-		ChampionName string
-		Scores       struct{ CreepScore, Kills, Deaths, Assists *int }
+		ChampionName, RawChampionName, Position string
+		Scores                                  struct{ CreepScore, Kills, Deaths, Assists *int }
 	}
 	GameData struct {
 		GameTime *float64
@@ -53,7 +56,7 @@ type response struct {
 }
 
 // Match a full Riot ID first. Never guess from a non-unique display name.
-func (r response) player() (identity, *scores) {
+func (r response) player() (identity, *scores, string) {
 	a := r.ActivePlayer
 	var id identity
 	var stats *scores
@@ -66,12 +69,12 @@ func (r response) player() (identity, *scores) {
 			continue
 		}
 		if stats != nil {
-			return identity{}, nil
+			return identity{}, nil, "player_unknown"
 		}
 		id = p.identity
 		s := p.Scores
 		if s.CreepScore == nil || s.Kills == nil || s.Deaths == nil || s.Assists == nil {
-			return identity{}, nil
+			return identity{}, nil, "incomplete_scores"
 		}
 		stats = &scores{*s.CreepScore, *s.Kills, *s.Deaths, *s.Assists}
 	}
@@ -80,7 +83,10 @@ func (r response) player() (identity, *scores) {
 			id.SummonerName = ""
 		}
 	}
-	return id, stats
+	if stats == nil {
+		return identity{}, nil, "player_unknown"
+	}
+	return id, stats, ""
 }
 func (id identity) matches(name string) bool {
 	return name != "" && (name == id.RiotID || name == id.SummonerName)
@@ -92,26 +98,34 @@ type timeline struct {
 	Segments []segment `json:"segments"`
 	Gaps     []gap     `json:"collectionGaps"`
 }
+type failure struct {
+	At     time.Time `json:"observedAt"`
+	Reason string    `json:"reason"`
+}
 type gap struct {
-	After  *float64 `json:"afterGameTime"`
-	Before *float64 `json:"beforeGameTime"`
-	Misses int      `json:"missedPolls"`
+	Failures []failure `json:"failures"`
+	After    *float64  `json:"afterGameTime"`
+	Before   *float64  `json:"beforeGameTime"`
+	Misses   int       `json:"missedPolls"`
 }
 type match struct {
 	timeline
-	positions              map[float64]*position
-	mode, champion, result string
-	clocks                 []anchor
-	seen                   map[int]int
+	positions                        map[float64]*position
+	mode, champion, result, position string
+	practice                         bool
+	clocks                           []anchor
+	seen                             map[int]int
 }
 
 func (m *match) poll(c *http.Client, url string) {
 	var r response
 	start := time.Now()
+	reason := "api_unavailable"
 	resp, err := c.Get(url)
 	if err == nil {
 		defer resp.Body.Close()
 		if resp.StatusCode == http.StatusOK {
+			reason = "invalid_data"
 			data, e := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 			if e == nil && json.Unmarshal(data, &r) == nil && r.GameData.GameTime != nil {
 				m.observe(start.Add(time.Since(start)/2), r)
@@ -119,9 +133,9 @@ func (m *match) poll(c *http.Client, url string) {
 			}
 		}
 	}
-	m.miss()
+	m.miss(start.Add(time.Since(start)/2), reason)
 }
-func (m *match) miss() {
+func (m *match) miss(at time.Time, reason string) {
 	if len(m.Gaps) == 0 || m.Gaps[len(m.Gaps)-1].Before != nil {
 		var g gap
 		if n := len(m.clocks); n > 0 {
@@ -129,29 +143,39 @@ func (m *match) miss() {
 		}
 		m.Gaps = append(m.Gaps, g)
 	}
-	m.Gaps[len(m.Gaps)-1].Misses++
+	g := &m.Gaps[len(m.Gaps)-1]
+	g.Misses++
+	g.Failures = append(g.Failures, failure{at.UTC(), reason})
 }
 func (m *match) observe(at time.Time, r response) {
 	t := *r.GameData.GameTime
-	id, s := r.player()
+	id, s, reason := r.player()
 	if r.GameData.GameMode != "" {
 		m.mode = r.GameData.GameMode
 	}
 	for _, p := range r.AllPlayers {
-		if (id.matches(p.RiotID) || id.matches(p.SummonerName)) && p.ChampionName != "" {
-			m.champion = p.ChampionName
+		if id.matches(p.RiotID) || id.matches(p.SummonerName) {
+			if p.Position != "" {
+				m.position = p.Position
+			}
+			if key, ok := strings.CutPrefix(p.RawChampionName, "game_character_displayname_"); ok && key != "" {
+				m.champion = key
+			} else if p.ChampionName != "" {
+				m.champion = p.ChampionName
+			}
 		}
 	}
-	complete := s != nil && r.Events.Events != nil
+	eventsMissing := r.Events.Events == nil
 	if s != nil {
-		m.Samples = append(m.Samples, sample{t, *s})
+		utc := at.UTC()
+		m.Samples = append(m.Samples, sample{ObservedAt: &utc, GameTime: t, scores: *s})
 	}
 	if m.seen == nil {
 		m.seen = make(map[int]int)
 	}
 	for _, e := range r.Events.Events {
 		if e.EventID == nil || e.EventTime == nil || e.EventName == "" {
-			complete = false
+			eventsMissing = true
 			continue
 		}
 		if e.EventName == "GameEnd" {
@@ -178,10 +202,13 @@ func (m *match) observe(at time.Time, r response) {
 			continue
 		}
 		m.seen[*e.EventID] = len(m.Events)
-		m.Events = append(m.Events, event{*e.EventID, e.EventName, *e.EventTime, role, nil})
+		m.Events = append(m.Events, event{ID: *e.EventID, Name: e.EventName, GameTime: *e.EventTime, Role: role})
 	}
-	if !complete {
-		m.miss()
+	if reason == "" && eventsMissing {
+		reason = "incomplete_events"
+	}
+	if reason != "" {
+		m.miss(at, reason)
 	} else if n := len(m.Gaps); n > 0 && m.Gaps[n-1].Before == nil {
 		m.Gaps[n-1].Before = &t
 	}
@@ -209,9 +236,16 @@ func collect(ctx context.Context, c *http.Client, url string, done chan<- *match
 func (m *match) save(dir string, runs []recording) review {
 	sort.SliceStable(m.Events, func(i, j int) bool { return m.Events[i].GameTime < m.Events[j].GameTime })
 	for _, r := range runs {
-		m.link(r)
+		m.link(dir, r)
+	}
+	for i := range m.Events {
+		e := &m.Events[i]
+		if e.Video == nil {
+			e.Gap = m.videoGap(e.GameTime)
+		}
 	}
 	review := m.review()
+	plan(dir, &review.summary)
 	summary := review.summary
 	if summary.Gaps > 0 {
 		fmt.Println("경기 데이터 일부 누락 · timeline.json 확인")

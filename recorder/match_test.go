@@ -43,6 +43,12 @@ func TestCollectionRecovery(t *testing.T) {
 	if len(m.Gaps) != 1 || m.Gaps[0].Misses != 3 || *m.Gaps[0].After != 600 || *m.Gaps[0].Before != 604 {
 		t.Fatal(m.Gaps)
 	}
+	for i, reason := range []string{"api_unavailable", "invalid_data", "player_unknown"} {
+		f := m.Gaps[0].Failures[i]
+		if f.Reason != reason || f.At.IsZero() || f.At.Location() != time.UTC {
+			t.Fatal(f)
+		}
+	}
 	if len(m.Events) != 3 || m.Events[0].ID != 0 || m.Events[1].Role != "victim" || m.Events[2].Role != "killer" {
 		t.Fatal(m.Events)
 	}
@@ -52,7 +58,7 @@ func TestCollectionRecovery(t *testing.T) {
 			t.Fatal(err, string(b))
 		}
 	}
-	if len(m.Samples) != 2 || m.Samples[1] != (sample{604, scores{63, 2, 0, 3}}) {
+	if len(m.Samples) != 2 || m.Samples[1].GameTime != 604 || m.Samples[1].scores != (scores{63, 2, 0, 3}) || m.Samples[1].ObservedAt == nil {
 		t.Fatal(m.Samples)
 	}
 }
@@ -71,7 +77,8 @@ func TestVideoPositions(t *testing.T) {
 	r.read("b.mp4,2.5,4.6")
 	next := recording{start: base.Add(10 * time.Second), stop: base.Add(13 * time.Second)}
 	next.read("c.mp4,0,3")
-	m.save(t.TempDir(), []recording{r, next})
+	dir := testVideos(t, "a.mp4", "b.mp4", "c.mp4")
+	m.save(dir, []recording{r, next})
 	for i, want := range []*position{nil, {"a.mp4", 0}, {"a.mp4", 2.25}, {"b.mp4", 0}, nil, nil, {"c.mp4", 0}, {"c.mp4", 1.5}, nil} {
 		got := m.Events[i].Video
 		if (got == nil) != (want == nil) || got != nil && *got != *want {
@@ -85,7 +92,7 @@ func TestMissingClock(t *testing.T) {
 	m.Events = []event{{GameTime: 1.5}, {GameTime: 3}}
 	r := recording{start: base, stop: base.Add(5 * time.Second)}
 	r.read("a.mp4,0,5")
-	m.link(r)
+	m.link(testVideos(t, "a.mp4"), r)
 	if m.Segments[0].GameEnd != nil || m.Events[0].Video == nil || m.Events[1].Video != nil {
 		t.Fatal(m.timeline)
 	}

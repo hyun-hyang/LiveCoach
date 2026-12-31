@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<style>
+*{box-sizing:border-box}body{background:#101725;color:#eef3ff;margin:0;font:16px/1.65 system-ui;word-break:keep-all}
+main{max-width:460px;margin:auto;padding:32px 22px}header{color:#72e9c0;font-weight:800;font-size:21px}
+small{color:#b3bfd6;overflow-wrap:anywhere}h1{font-size:25px;line-height:1.3}
+strong{display:block;letter-spacing:5px;font: bold 38px monospace;padding:16px 0;color:#72e9c0}
+button{background:#23314a;color:inherit;font:inherit;font-weight:650;width:100%;margin:5px 0;border:0;border-radius:12px;padding:13px}
+#approve{background:#72e9c0;color:#10241e}button:disabled{opacity:.55}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}
+</style></head><body>
+<main data-pair="<?= id ?>"><header>LiveCoach</header><small><?= email ?></small>
+<? if (id && read) { ?>
+<h1>Codex 연결 요청</h1><strong><?= id.slice(0,6) ?></strong>
+<p>본인 Codex에 표시된 번호가 일치할 때만 승인하세요. 최대 6시간 동안 새로 끝난 경기를 포함한 내 최신 경기의 통계와 원본 영상을 연결한 기기로 전송하고 Codex가 장면을 분석할 수 있습니다. 다른 사람의 요청은 승인하지 마세요.</p>
+<button id="allowReview">내 Codex에 읽기 허용</button>
+<? } else if (id) { ?>
+<h1>PC 화면과 번호가 같나요?</h1><strong><?= id.slice(0,6) ?></strong>
+<p>승인하면 최대 6시간 동안 모든 경기의 원본 MP4와 통계를 운영자 개인 Google Drive에 저장합니다. 운영자가 채팅과 화면 알림을 포함한 영상을 볼 수 있습니다.</p>
+<p>기존 PC의 새 업로드 권한은 해제됩니다. 요청한 적이 없다면 이 창을 닫으세요.</p>
+<button id="approve">동의하고 이 PC 연결</button>
+<? } ?>
+<button id="latest">내 최근 경기 보고서</button>
+<button id="revoke">내 PC 연결 해제</button>
+<button id="unreview">내 Codex 연결 해제</button>
+<pre role="status"></pre></main>
+<script>
+const msg=document.querySelector('pre'), buttons=document.querySelectorAll('button');
+function finish(result) {
+  buttons.forEach(b=>b.disabled=false);
+  msg.textContent=result.message || result.name+'\n'+result.report;
+}
+buttons.forEach(b=>b.onclick=()=>{
+  if(b.id==='revoke'&&!confirm('연결을 해제할까요? 진행 중인 전송은 완료될 수 있습니다.')) return;
+  buttons.forEach(x=>x.disabled=true);
+  msg.textContent='처리 중…';
+  google.script.run.withSuccessHandler(finish).withFailureHandler(()=>finish({message:'연결 실패. 계정과 배포 설정을 확인하세요.'}))
+    .mobile(b.id,document.querySelector('main').dataset.pair);
+});
+</script></body></html>

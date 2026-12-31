@@ -1,9 +1,16 @@
 package main
 
-import "time"
+import (
+	"sync"
+	"time"
+
+	"livecoach/internal/mobile"
+)
 
 // Allow time for Riot sign-in. Once a client has appeared, tolerate brief restarts.
 type session struct {
+	drive   *driveSync
+	pending sync.WaitGroup
 	seen    bool
 	missing time.Time
 }
@@ -35,4 +42,16 @@ func (s leagueState) waitReason() string {
 	default:
 		return "롤 클라이언트 및 경기 프로세스가 보이지 않습니다"
 	}
+}
+
+func (s *session) driveEnded() bool {
+	return s != nil && s.drive != nil && s.drive.ctx.Err() != nil
+}
+
+// Drive sessions have their own destination even on a PC configured for iMac.
+func (s *session) serverURL(mode string) string {
+	if mode == "t" || (s != nil && s.drive != nil) {
+		return ""
+	}
+	return mobile.ServerURL()
 }
