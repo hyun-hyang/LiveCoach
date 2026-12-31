@@ -20,6 +20,9 @@ var matchID = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-[0-9]+$`)
 
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func Handler(root, upload, password string) http.Handler {
+	return handler(root, upload, password, false)
+}
+func handler(root, upload, password string, local bool) http.Handler {
 	if len(upload) < 24 || len(password) < 12 || upload == password {
 		panic("Set separate LIVECOACH_UPLOAD (24+) and LIVECOACH_VIEW (12+) secrets")
 	}
@@ -62,12 +65,27 @@ func Handler(root, upload, password string) http.Handler {
 		defer mu.Unlock()
 		dir := filepath.Join(root, id)
 		if _, err := os.Stat(dir); err == nil {
-			if name == "finish" {
+			if name == "finish" && !local {
 				w.WriteHeader(204)
 			} else {
 				w.WriteHeader(409)
 			}
 			return
+		}
+		if local {
+			ids := list()
+			if len(ids) >= 10 && id <= ids[9] {
+				w.WriteHeader(409)
+				return
+			}
+			if len(ids) >= 10 {
+				job, _ := os.ReadFile(filepath.Join(root, ids[9], "job"))
+				switch string(job) {
+				case "queued", "sampling", "analyzing", "rendering":
+					w.WriteHeader(423)
+					return
+				}
+			}
 		}
 		stage := dir + ".partial"
 		if os.MkdirAll(stage, 0700) != nil {
@@ -75,6 +93,12 @@ func Handler(root, upload, password string) http.Handler {
 			return
 		}
 		if name != "finish" {
+			if local {
+				if free := available(root); free != 0 && free < 1<<30 {
+					w.WriteHeader(507)
+					return
+				}
+			}
 			at, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 			if err != nil || at < 0 {
 				w.WriteHeader(400)
@@ -124,6 +148,12 @@ func Handler(root, upload, password string) http.Handler {
 					return
 				}
 			}
+			if local && r.URL.Query().Get("coach") == "1" {
+				if os.WriteFile(filepath.Join(stage, "job"), []byte("queued"), 0600) != nil {
+					w.WriteHeader(500)
+					return
+				}
+			}
 			if os.WriteFile(filepath.Join(stage, "match_data.json"), m.Summary, 0600) != nil ||
 				os.WriteFile(filepath.Join(stage, "timeline.json"), m.Timeline, 0600) != nil || os.Rename(stage, dir) != nil {
 				w.WriteHeader(500)
@@ -161,6 +191,35 @@ func Handler(root, upload, password string) http.Handler {
 				w.WriteHeader(400)
 				return
 			}
+			if local && r.Pattern == "POST /{id}/coach" {
+				mu.Lock()
+				defer mu.Unlock()
+				dir := filepath.Join(root, id)
+				if _, err := os.Stat(filepath.Join(dir, "match_data.json")); err != nil {
+					w.WriteHeader(404)
+					return
+				}
+				job, _ := os.ReadFile(filepath.Join(dir, "job"))
+				if len(job) > 0 && string(job) != "failed" && string(job) != "partial" {
+					w.WriteHeader(409)
+					return
+				}
+				if len(job) == 0 {
+					for _, n := range []string{"feedback.txt", "coach.mp4"} {
+						if _, err := os.Stat(filepath.Join(dir, n)); err == nil {
+							w.WriteHeader(409)
+							return
+						}
+					}
+				}
+				tmp := filepath.Join(dir, "job.tmp")
+				if os.WriteFile(tmp, []byte("queued"), 0600) != nil || os.Rename(tmp, filepath.Join(dir, "job")) != nil {
+					w.WriteHeader(500)
+					return
+				}
+				w.WriteHeader(202)
+				return
+			}
 			var pos struct {
 				File    string  `json:"file"`
 				Seconds float64 `json:"seconds"`
@@ -192,7 +251,11 @@ func Handler(root, upload, password string) http.Handler {
 			return
 		case "/games":
 			ids := list()
-			var games []map[string]any
+			if local {
+				w.Header().Set("X-LiveCoach-Local", "1")
+				w.Header().Set("X-LiveCoach-Free", strconv.FormatUint(available(root), 10))
+			}
+			games := []map[string]any{}
 			for _, id := range ids[:min(10, len(ids))] {
 				dir := filepath.Join(root, id)
 				summary, err := os.ReadFile(filepath.Join(dir, "match_data.json"))
@@ -215,7 +278,20 @@ func Handler(root, upload, password string) http.Handler {
 						coach = true
 					}
 				}
-				games = append(games, map[string]any{"resume": json.RawMessage(resume), "id": id, "summary": json.RawMessage(summary), "files": originals, "coach": coach, "feedback": string(feedback)})
+				job, _ := os.ReadFile(filepath.Join(dir, "job"))
+				var analysis struct {
+					Goal   string `json:"goal"`
+					Scenes []struct {
+						Frame   int     `json:"frame"`
+						File    string  `json:"file"`
+						Seconds float64 `json:"seconds"`
+						Caption string  `json:"caption"`
+					} `json:"scenes"`
+				}
+				if data, err := os.ReadFile(filepath.Join(dir, "analysis.json")); err == nil {
+					_ = json.Unmarshal(data, &analysis)
+				}
+				games = append(games, map[string]any{"job": string(job), "analysis": analysis, "resume": json.RawMessage(resume), "id": id, "summary": json.RawMessage(summary), "files": originals, "coach": coach, "feedback": string(feedback)})
 			}
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(games)
@@ -230,5 +306,8 @@ func Handler(root, upload, password string) http.Handler {
 	}
 	mux.HandleFunc("GET /", view)
 	mux.HandleFunc("POST /{id}/resume", view)
+	if local {
+		mux.HandleFunc("POST /{id}/coach", view)
+	}
 	return mux
 }

@@ -9,6 +9,7 @@
 | 용도 | 시작 방법 | 전송 범위 |
 | --- | --- | --- |
 | 로컬 자동 녹화 | `LiveCoach13.exe --auto` 또는 Install.cmd로 만든 바로가기 | 별도 설정이 없으면 PC에만 저장 |
+| iMac 로컬 복기 | [LiveCoach.command](imac/LiveCoach.command) 실행 후 [경기 가져오기](docs/IMAC.md) | 로컬 보관, 분석을 선택하면 Codex에 통계와 화면 표본 전송 |
 | 개인 PC·폰 이어보기 | [iMac 설정](docs/MOBILE.md) 후 같은 자동 녹화 실행 | 개인 서버로 원본과 경기 JSON 전송 |
 | 지인용 QR 인증 | [Drive 설정](drive/README.md) 후 `LiveCoach13.exe --drive` | 운영자 Drive로 원본과 통계 전송, [Codex MCP 조회](review/README.md)는 별도 승인 |
 
@@ -58,7 +59,7 @@ T와 A 종료 후 경기 폴더의 `validation.log`에서 구간별 녹화 결�
 
 같은 챔피언과 포지션의 최근 10경기를 참고해 CS, 생존, 합류 중 한 가지 목표를 정합니다. 10분 전후의 관측으로 판정이 어렵다면 평가를 보류합니다. 이전 미션 메모는 자동 판정과 별개입니다. 같은 저장 폴더에서는 게임 계정을 구분하지 않습니다.
 
-선택적으로 `LiveCoach13.exe --coach "경기폴더" 로컬모델명`을 실행하면 로컬 Ollama가 통계를 분석해 feedback.txt를 만듭니다. 영상은 분석하지 않습니다. Codex의 자동 분석과 완료 알림은 [개발 계획](docs/ROADMAP.md)에 있습니다.
+선택적으로 `LiveCoach13.exe --coach "경기폴더" 로컬모델명`을 실행하면 로컬 Ollama가 통계를 분석해 feedback.txt를 만듭니다. 영상은 분석하지 않습니다. iMac에서는 [선택형 Codex 분석](docs/IMAC.md)을 켜서 피드백과 한글 자막이 붙은 코칭 영상을 만들 수 있습니다.
 
 ## 외부 구성 요소
 

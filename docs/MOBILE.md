@@ -1,5 +1,7 @@
 # PC에서 복기하고 폰에서 이어보기
 
+도메인 없이 Mac 한 대에서 시작하려면 [iMac 로컬 복기](IMAC.md)를 사용한다. 아래는 별도 HTTPS 주소로 PC와 폰을 연결할 때의 절차다.
+
 서버를 설정하지 않으면 녹화와 복기는 PC에서만 이뤄진다. 서버를 켜면 경기 중 4 MiB 단위로 원본이 전송된다. 채팅과 알림도 포함될 수 있다. 60초 테스트 녹화는 제외한다. 경기 중 시청 기능은 없다.
 
 ## 연구실 iMac
@@ -32,6 +34,6 @@ try { .\LiveCoach13.exe --auto } finally { Remove-Item Env:LIVECOACH_UPLOAD, Env
 
 ## 코칭 결과 연결
 
-Mac의 ~/LiveCoach-Mobile/경기ID/에 game_*.mp4, match_data.json, timeline.json이 저장된다. 기존 Codex 세션에서 분석한 텍스트를 UTF-8 feedback.txt, 완성 영상을 coach.mp4로 이 폴더에 넣는다. 편집을 끝낸 파일만 옮긴다. 웹 화면이 10초 간격으로 확인한다. 자동 분석, 편집 실행과 푸시 알림은 포함되지 않는다.
+Mac의 ~/LiveCoach-Mobile/경기ID/에 game_*.mp4, match_data.json, timeline.json이 저장된다. 기존 Codex 세션에서 분석한 텍스트를 UTF-8 feedback.txt, 완성 영상을 coach.mp4로 이 폴더에 넣는다. 편집을 끝낸 파일만 옮긴다. 웹 화면이 10초 간격으로 확인한다. 원격 서버 자체는 Codex를 실행하지 않는다. 같은 보관 폴더를 [iMac 로컬 복기](IMAC.md)로 열면 그 Mac에서 분석과 편집을 요청할 수 있다. 외부 푸시 알림은 없다.
 
 서버는 경기 폴더명에 담긴 PC 시각 순으로 최근 10경기를 표시한다. 새 경기 저장 시 더 오래된 경기의 game_*.mp4만 정리하며 로컬 PC 파일, 서버 통계와 코칭 자료는 남긴다. PC 시계를 맞추고 서버 디스크 여유 공간을 확인한다.

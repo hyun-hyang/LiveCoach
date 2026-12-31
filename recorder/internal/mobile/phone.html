@@ -17,8 +17,37 @@ section{background:#131f31;padding:20px;border-radius:14px;margin-bottom:14px}
 h1{font-size:clamp(22px,3vw,32px);margin-bottom:0}h2{font-size:17px;color:#65e3c8;margin:0 0 10px}
 p,small{color:#b1c2d9}#feedback{white-space:pre-wrap}#events button{width:100%;margin-top:6px;text-align:left}
 @media(max-width:850px){main{display:block}article{position:static;margin-bottom:18px}select{width:100%}}
+[hidden]{display:none!important}
+body{min-height:100vh;background:radial-gradient(ellipse at 23% 0%,#12283a 0%,transparent 55%),#09101b}
+header{padding-bottom:18px;border-bottom:1px solid #283848}
+header strong{font-size:19px}
+#local{font-size:12px;border:1px solid #295554;padding:4px 10px;border-radius:18px;letter-spacing:0}
+#importer{margin:24px 0;background:#122133;border:1px solid #284055;padding:clamp(18px,3vw,34px)}
+#importTitle{font-size:24px;color:#edf3fc;letter-spacing:-.04em}
+#importer p{margin:4px 0 16px}
+#pick,#analyze{background:#66e1c6;color:#091b23;font-weight:700;border:0}
+#pick:hover,#analyze:hover{background:#97f1df}
+#pick:disabled{opacity:.65}
+label{display:flex;align-items:center;gap:8px;font-size:15px}
+input{accent-color:#66e1c6;width:18px;height:18px}
+#privacy{display:block;margin-top:13px;font-size:13px}
+#mission{border-left:3px solid #66e1c6}
+#job{color:#66e1c6;font-size:14px}
+#feedback{font-size:15px}
+#scenes button{display:block;text-align:left;margin-top:8px;width:100%}
+#scenes{margin:12px 0}
+progress{display:block;accent-color:#66e1c6;width:100%;margin-top:15px}
+#notice:empty,#job:empty{display:none}
 </style>
-<header><strong>LIVECOACH</strong><select id="games" aria-label="최근 10경기"></select></header>
+<header><strong>LIVECOACH</strong><span id="local" hidden>이 Mac에서만 사용</span><select id="games" aria-label="최근 10경기"></select></header>
+<section id="importer" hidden>
+<h2 id="importTitle">한 판을 돌아보고, 다음 판엔 하나만 바꾸자.</h2>
+<p>Windows에서 녹화한 경기 폴더 하나를 선택하세요. 원본 MP4와 경기 JSON만 이 Mac에 복사합니다.</p>
+<nav><button id="pick">＋ 경기 폴더 가져오기</button><input type="file" id="folder" webkitdirectory multiple hidden>
+<label><input type="checkbox" id="auto">가져온 뒤 Codex 분석 시작</label></nav>
+<small id="privacy">기본은 로컬 복기입니다. 분석을 선택하면 경기 통계, 이전 코칭 요약, 채팅이 포함될 수 있는 표본 화면 최대 28장이 Codex로 전송되고 구독 사용량이 차감될 수 있습니다. 최근 10경기만 표시하며 오래된 원본 복사본은 정리합니다.</small>
+<progress id="progress" hidden></progress><div id="importState" role="status"></div>
+</section>
 <p id="notice" role="status">경기 기록을 확인하고 있어요.</p>
 <div id="review" hidden>
 <h1 id="title"></h1><p id="stats"></p>
@@ -27,13 +56,14 @@ p,small{color:#b1c2d9}#feedback{white-space:pre-wrap}#events button{width:100%;m
 <nav id="parts"></nav><small id="resume"></small></article>
 <aside>
 <section id="mission"><h2>다음 경기 숙제</h2><div id="goal"></div></section>
-<section><h2>코칭 피드백</h2><div id="feedback"></div></section>
+<section><h2>코칭 피드백</h2><div id="job" role="status"></div><div id="scenes"></div><div id="feedback"></div>
+<button id="analyze" hidden>Codex 분석 시작</button></section>
 <section><h2>원본으로 이동</h2><div id="events"></div></section>
 </aside></main></div>
 <script>
 const $=id=>document.getElementById(id), player=document.querySelector('video')
 const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
-let games=[],game,file,lastSave=0
+let games=[],game,file,lastSave=0,local=false,free=0
 const [requested,part,time]=location.hash.slice(1).split('/')
 function button(parent,label,action){
  const b=document.createElement('button')
@@ -61,16 +91,28 @@ player.onended=()=>{
  const i=game.files.indexOf(file)
  if(i>=0&&game.files[i+1])play(game.files[i+1])
 }
+const labels={queued:'분석 대기 중',sampling:'경기 장면 추출 중',analyzing:'Codex 분석 중',rendering:'텍스트 완성 · 코칭 영상 편집 중',done:'코칭 영상과 피드백 완성',stats:'영상 없이 통계만 분석 완료',failed:'분석 실패 · Codex 로그인과 영상 파일을 확인하세요.',partial:'영상 편집 실패 · 텍스트는 저장됐어요. 디스크 용량과 FFmpeg를 확인하세요.'}
 function coaching(){
- $('feedback').textContent=game.feedback||'텍스트 피드백 대기 중'
+ const a=game.analysis||{}
+ $('job').textContent=labels[game.job]||''
+ $('analyze').hidden=!local||!(['failed','partial'].includes(game.job)||(!game.job&&!game.coach&&!game.feedback))
+ $('analyze').textContent=game.job==='partial'?'영상 편집 다시 시도':game.job==='failed'?'분석 다시 시도':'Codex 분석 시작'
+ $('scenes').replaceChildren()
+ for(const v of a.scenes||[]){
+  if(game.files.includes(v.file))button('scenes','▶ #'+v.frame+' · 원본 '+(game.files.indexOf(v.file)+1)+' · '+clock(v.seconds)+' · '+v.caption,()=>play(v.file,v.seconds))
+ }
+ if(a.goal){$('mission').hidden=false;$('goal').textContent=a.goal}
+
+ $('feedback').textContent=game.feedback||(local?'': '텍스트 피드백 대기 중')
  $('parts').replaceChildren()
  game.files.forEach((f,i)=>button('parts','원본 '+(i+1),()=>play(f)).dataset.file=f)
- const b=button('parts',game.coach?'코칭 영상':'코칭 영상 대기 중',()=>play('coach.mp4'))
- b.disabled=!game.coach;b.dataset.file='coach.mp4'
+ if(game.coach||game.job==='rendering'||!local){const b=button('parts',game.coach?'코칭 영상':'코칭 영상 대기 중',()=>play('coach.mp4'))
+ b.disabled=!game.coach;b.dataset.file='coach.mp4'}
  for(const el of $('parts').children)el.classList.toggle('active',el.dataset.file===file)
 }
 function select(g,initial=false){
  game=g;file=null;player.removeAttribute('src');player.load()
+ document.title='LiveCoach · 경기 복기'
  $('games').value=g.id
  history.replaceState(null,'','#'+g.id)
  $('review').hidden=false
@@ -93,25 +135,92 @@ function select(g,initial=false){
  play(pos?.file||g.files[0]||(g.coach?'coach.mp4':null),pos?.seconds||0,false)
 }
 $('games').onchange=()=>select(games.find(g=>g.id===$('games').value))
-async function refresh(){
+$('analyze').onclick=async()=>{
+ if(game.job!=='partial'&&!confirm('이 경기 통계와 이전 코칭 요약, 채팅 등이 포함될 수 있는 표본 화면을 Codex로 보내 분석할까요? 구독 사용량이 차감될 수 있습니다.'))return
+ const id=game.id
+ $('analyze').disabled=true
+ try{
+  const r=await fetch('/'+id+'/coach',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+  if(!r.ok)throw Error()
+  await refresh()
+ }catch{$('job').textContent='요청할 수 없어요. 경기 상태를 확인하세요.'}
+ finally{$('analyze').disabled=false}
+}
+$('pick').onclick=()=>$('folder').click()
+$('folder').onchange=async()=>{
+ const files=[...$('folder').files].filter(f=>f.webkitRelativePath.split('/').length===2)
+ const state=$('importState'),bar=$('progress')
+ $('folder').value=''
+ if(!files.length)return
+ const auto=$('auto').checked
+ $('pick').disabled=$('auto').disabled=true
+ try{
+  const find=name=>files.find(f=>f.name===name)
+  const summary=find('match_data.json'),timeline=find('timeline.json')
+  if(!summary)throw Error('match_data.json이 있는 경기 폴더 한 개를 선택하세요.')
+  const meta=JSON.parse(await summary.text())
+  if(!meta||Array.isArray(meta)||typeof meta!=='object'||(meta.highlights&&!Array.isArray(meta.highlights)))throw Error('경기 요약 형식이 올바르지 않습니다.')
+  const id=summary.webkitRelativePath.split('/')[0]
+  if(!/^\d{8}-\d{6}-\d+$/.test(id))throw Error('녹화기가 만든 경기 폴더 이름을 유지해 주세요. 예시 20261231-190000-123')
+  if(games.some(g=>g.id===id))throw Error('이미 가져온 경기입니다. 위 목록에서 선택하세요.')
+  const videos=files.filter(f=>/^game_\d{3,}_\d{3,}\.mp4$/.test(f.name)&&f.size)
+  const total=videos.reduce((n,f)=>n+f.size,0)
+  if(free&&total+1073741824>free)throw Error('복사 후 1GB 이상 남도록 iMac 저장 공간을 확보해 주세요.')
+  const manifest={Summary:meta,Timeline:timeline?JSON.parse(await timeline.text()):{},Files:{}}
+  if(videos.length===0&&!confirm('원본 MP4가 없습니다. 통계만 가져올까요?'))return
+  async function put(path,data){
+   const r=await fetch('/upload/'+id+'/'+path,{method:'PUT',body:data})
+   if(!r.ok)throw Error(({409:'중복되거나 보관 범위보다 오래된 경기입니다.',423:'이전 경기 코칭이 끝난 뒤 다시 시도하세요.',507:'저장 공간이 부족합니다.'})[r.status]||'복사 실패 · 같은 경기 폴더를 다시 선택하세요.')
+  }
+  let sent=0
+  bar.hidden=false;bar.max=total||1;bar.value=0
+  for(const f of videos){
+   manifest.Files[f.name]=f.size
+   for(let at=0;at<f.size;at+=4194304){
+    const part=f.slice(at,at+4194304)
+    await put(f.name+'?offset='+at,part)
+    sent+=part.size;bar.value=sent
+    state.textContent='이 Mac에 복사 중 · '+Math.round(100*sent/total)+'%'
+   }
+  }
+  await put(auto?'finish?coach=1':'finish',JSON.stringify(manifest))
+  state.textContent='가져오기 완료 · '+videos.length+'개 원본'+(auto?' · 분석 요청됨':'')
+  await refresh(id)
+ }catch(e){state.textContent=e instanceof SyntaxError?'경기 JSON을 읽지 못했습니다.':e.message}
+ finally{bar.hidden=true;$('pick').disabled=$('auto').disabled=false}
+}
+let timer,request=0
+async function refresh(openID){
+ const seq=++request
+ clearTimeout(timer)
  try{
  const r=await fetch('/games')
  if(!r.ok)throw Error()
- games=await r.json()||[]
- $('notice').textContent=games.length?'':'경기가 끝나고 전송이 완료되면 여기에 표시돼요.'
- if(game&&!games.some(g=>g.id===game.id))games.push(game)
+ const list=await r.json()
+ if(seq!==request)return
+ games=list||[]
+ local=r.headers.get('X-LiveCoach-Local')==='1'
+ free=Number(r.headers.get('X-LiveCoach-Free'))
+ $('importer').hidden=$('local').hidden=!local
+ $('games').hidden=!games.length
+ $('notice').textContent=games.length||local?'':'경기가 끝나고 전송이 완료되면 여기에 표시돼요.'
+ if(game&&!games.some(g=>g.id===game.id)){game=null;file=null;player.removeAttribute('src');player.load();$('review').hidden=true}
  $('games').replaceChildren(...games.map(g=>new Option(g.id.slice(4,6)+'월 '+g.id.slice(6,8)+'일 '+g.id.slice(9,11)+':'+g.id.slice(11,13)+' · '+(g.summary.champion||'미확인'),g.id)))
- if(!game&&games.length){
+ if(openID&&games.some(g=>g.id===openID))select(games.find(g=>g.id===openID))
+ else if(!game&&games.length){
  const target=games.find(g=>g.id===requested)
  if(requested&&!target){$('notice').textContent='선택한 경기 전송 대기 중 · 목록에서 다른 경기를 선택할 수 있어요.';$('games').selectedIndex=-1}
  else select(target||games[0],true)
  }else if(game){
  $('games').value=game.id
  const updated=games.find(g=>g.id===game.id)
- if(updated.coach!==game.coach||updated.feedback!==game.feedback){game=updated;coaching()}
+ if(updated.coach!==game.coach||updated.feedback!==game.feedback||game.job!==updated.job){
+  if(updated.job==='done')document.title='코칭 완료 · LiveCoach'
+  game=updated;coaching()
+ }
  }
  }catch{$('notice').textContent='서버 연결을 확인하세요. 잠시 후 다시 시도합니다.'}
- finally{setTimeout(refresh,10000)}
+ finally{if(seq===request)timer=setTimeout(refresh,local?3000:10000)}
 }
 refresh()
 </script></html>
