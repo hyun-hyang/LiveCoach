@@ -34,116 +34,90 @@ func ServerURL() string {
 	return strings.TrimRight(host, "/")
 }
 
-// Start tails fragmented MP4s without blocking capture. Call the returned
-// function once after the encoder and the local report have finished.
-func Start(parent context.Context, dir string) func() bool {
+// Upload runs only after the recorder has closed all MP4s and written the report.
+// A timeout covers the entire game transfer, not just a single chunk.
+func Upload(parent context.Context, dir string) bool {
 	host := ServerURL()
 	if host == "" {
-		return nil
+		return false
 	}
-	key := os.Getenv("LIVECOACH_UPLOAD")
-	client := &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return start(parent, dir, strings.TrimRight(host, "/"), key, client)
+	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return upload(parent, dir, host, os.Getenv("LIVECOACH_UPLOAD"), client)
 }
 
-func start(parent context.Context, dir, host, key string, client *http.Client) func() bool {
-	ctx, cancel := context.WithCancel(parent)
-	finish := make(chan struct{})
-	done := make(chan bool, 1)
+func upload(parent context.Context, dir, host, key string, client *http.Client) bool {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
+	defer cancel()
 	base := host + "/upload/" + filepath.Base(dir) + "/"
 	put := func(name string, data []byte) bool {
-		req, err := http.NewRequestWithContext(ctx, "PUT", base+name, bytes.NewReader(data))
-		if err != nil {
-			return false
-		}
-		req.Header.Set("Authorization", "Bearer "+key)
-		resp, err := client.Do(req)
-		if err != nil {
-			return false
-		}
-		resp.Body.Close()
-		return resp.StatusCode == 204
-	}
-	go func() {
-		offsets := map[string]int64{}
-		buf := make([]byte, chunk)
-		syncFiles := func(final bool) bool {
-			entries, err := os.ReadDir(dir)
+		for attempt := 0; attempt < 5; attempt++ {
+			if attempt > 0 {
+				select {
+				case <-ctx.Done():
+					return false
+				case <-time.After(time.Second << (attempt - 1)):
+				}
+			}
+			req, err := http.NewRequestWithContext(ctx, "PUT", base+name, bytes.NewReader(data))
 			if err != nil {
 				return false
 			}
-			for _, e := range entries {
-				name := e.Name()
-				if !video.MatchString(name) || !e.Type().IsRegular() {
-					continue
-				}
-				f, err := os.Open(filepath.Join(dir, name))
-				if err != nil {
-					return false
-				}
-				at := offsets[name]
-				for {
-					n, err := f.ReadAt(buf, at)
-					if err != nil && err != io.EOF {
-						f.Close()
-						return false
-					}
-					if n == 0 || (!final && n < chunk) {
-						break
-					}
-					if !put(name+"?offset="+strconv.FormatInt(at, 10), buf[:n]) {
-						f.Close()
-						return false
-					}
-					at += int64(n)
-					offsets[name] = at
-				}
-				f.Close()
+			req.Header.Set("Authorization", "Bearer "+key)
+			resp, err := client.Do(req)
+			if err != nil {
+				continue
 			}
-			if !final {
+			resp.Body.Close()
+			if resp.StatusCode == 204 {
 				return true
 			}
-			summary, err := os.ReadFile(filepath.Join(dir, "match_data.json"))
-			if err != nil {
+			if resp.StatusCode < 500 && resp.StatusCode != 408 && resp.StatusCode != 429 {
 				return false
 			}
-			timeline, _ := os.ReadFile(filepath.Join(dir, "timeline.json"))
-			body, err := json.Marshal(manifest{summary, timeline, offsets})
-			return err == nil && put("finish", body)
 		}
-		for {
-			select {
-			case <-ctx.Done():
-				done <- false
-				return
-			case <-finish:
-				for i := 0; i < 3; i++ {
-					if syncFiles(true) {
-						done <- true
-						return
-					}
-					select {
-					case <-ctx.Done():
-						done <- false
-						return
-					case <-time.After(time.Second):
-					}
-				}
-				done <- false
-				return
-			case <-time.After(3 * time.Second):
-				syncFiles(false)
-			}
+		return false
+	}
+	summary, err := os.ReadFile(filepath.Join(dir, "match_data.json"))
+	if err != nil || !json.Valid(summary) {
+		return false
+	}
+	timeline, err := os.ReadFile(filepath.Join(dir, "timeline.json"))
+	if err != nil || !json.Valid(timeline) {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	sizes := map[string]int64{}
+	buf := make([]byte, chunk)
+	for _, e := range entries {
+		name := e.Name()
+		if !video.MatchString(name) || !e.Type().IsRegular() {
+			continue
 		}
-	}()
-	return func() bool {
-		defer cancel()
-		close(finish)
-		select {
-		case ok := <-done:
-			return ok
-		case <-time.After(90 * time.Second):
+		info, err := e.Info()
+		if err != nil {
 			return false
 		}
+		if info.Size() == 0 {
+			continue
+		}
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			return false
+		}
+		for offset := int64(0); offset < info.Size(); {
+			n, err := io.ReadFull(f, buf[:min(int64(chunk), info.Size()-offset)])
+			if err != nil || !put(name+"?offset="+strconv.FormatInt(offset, 10), buf[:n]) {
+				f.Close()
+				return false
+			}
+			offset += int64(n)
+		}
+		f.Close()
+		sizes[name] = info.Size()
 	}
+	body, err := json.Marshal(manifest{summary, timeline, sizes})
+	return err == nil && put("finish", body)
 }

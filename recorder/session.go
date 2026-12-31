@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -9,10 +10,11 @@ import (
 
 // Allow time for Riot sign-in. Once a client has appeared, tolerate brief restarts.
 type session struct {
-	drive   *driveSync
-	pending sync.WaitGroup
-	seen    bool
-	missing time.Time
+	keepWaiting bool
+	drive       *driveSync
+	pending     sync.WaitGroup
+	seen        bool
+	missing     time.Time
 }
 
 func (s *session) expired(now time.Time, present bool) bool {
@@ -54,4 +56,9 @@ func (s *session) serverURL(mode string) string {
 		return ""
 	}
 	return mobile.ServerURL()
+}
+
+// A manual stop or a failed capture is not a completed game.
+func finishedGame(ctx context.Context, runErr error, gameRunning bool) bool {
+	return ctx.Err() == nil && runErr == nil && !gameRunning
 }

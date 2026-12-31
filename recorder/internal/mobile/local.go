@@ -12,7 +12,7 @@ import (
 // A single-use browser link creates an HttpOnly session. Recorder credentials
 // never reach the browser. Reject cross-origin writes and DNS rebinding.
 func LocalHandler(root, host, ticket, upload, password string) http.Handler {
-	app := handler(root, upload, password, true)
+	app := handler(root, upload, password, true, nil)
 	cookie := hex.EncodeToString(randomBytes())
 	var used atomic.Bool
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

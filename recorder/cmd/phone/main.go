@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"livecoach/internal/mobile"
 	"log"
@@ -31,7 +32,20 @@ func main() {
 		fmt.Println(addr)
 		log.Fatal(local.Serve(ln))
 	}
-	server := http.Server{Addr: "127.0.0.1:8173", Handler: mobile.Handler(root, os.Getenv("LIVECOACH_UPLOAD"), os.Getenv("LIVECOACH_VIEW")), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second}
-	log.Println(server.Addr, root)
-	log.Fatal(server.ListenAndServe())
+	var app http.Handler
+	if os.Getenv("LIVECOACH_AUTOMATIC") == "1" {
+		app, err = mobile.Automatic(context.Background(), root, upload, password)
+		if err != nil {
+			log.Fatal(err)
+		}
+	} else {
+		app = mobile.Handler(root, upload, password)
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:8173")
+	if err != nil {
+		log.Fatal(err)
+	}
+	server := http.Server{Addr: ln.Addr().String(), Handler: app, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second}
+	fmt.Println(server.Addr)
+	log.Fatal(server.Serve(ln))
 }

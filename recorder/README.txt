@@ -1,4 +1,14 @@
 LiveCoach 자동 녹화 (Windows x64 · Intel Quick Sync)
+개인 iMac 자동 코칭
+Mac에서 LiveCoach-Auto.command를 실행하고 외부 HTTPS 주소를 연결한 경우에 사용합니다.
+압축을 풀고 LiveCoach-Auto.cmd를 실행해 HTTPS 주소와 업로드 전용 키를 입력하세요.
+열람 암호는 공용 PC에 입력하지 마세요. 키가 노출되면 Mac에서 교체하세요.
+롤을 실행하면 자동 대기합니다. 경기 종료 후 원본 영상과 기록을 iMac에 보내며 화면 알림과 채팅이 포함될 수 있습니다.
+Mac은 경기 기록과 표본 화면을 Codex에 보냅니다. 구독 사용량이 차감될 수 있습니다.
+클라이언트를 종료해도 계속 대기합니다. Mac 수신 완료를 확인한 뒤 Ctrl+C로 종료하세요.
+중단 시 자동 복구되지 않습니다. PC에 남은 원본을 확인하세요.
+
+로컬 녹화용 바로가기 설치
 압축을 풀고 LiveCoach를 종료한 뒤 Install.cmd를 한 번 실행하세요.
 이전 연동판을 이미 설치한 경우에만 Restore.cmd로 롤 게임 모드 바로가기를 먼저 복원하세요.
 설치 위치는 %LOCALAPPDATA%\LiveCoach\Recorder입니다.

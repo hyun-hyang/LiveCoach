@@ -1,5 +1,7 @@
 """Launch one loopback-only LiveCoach viewer and process approved jobs serially."""
+import argparse
 import fcntl
+import json
 import os
 from pathlib import Path
 import secrets
@@ -9,6 +11,7 @@ import time
 import webbrowser
 
 from coach import MATCH, process, write
+from inbox import Inbox
 
 BASE = Path(__file__).resolve().parent
 
@@ -20,7 +23,31 @@ def jobs(root):
             yield folder, path.read_text().strip()
 
 
+def credentials(root):
+    path = root/".access.json"
+    if not path.exists():
+        with path.open("x") as f:
+            json.dump({"upload": secrets.token_urlsafe(32), "view": secrets.token_urlsafe(20)}, f, indent=2)
+    os.chmod(path, 0o600)
+    return json.loads(path.read_text())
+
+
+def notify(status):
+    messages = {"done": "코칭 영상과 피드백이 준비됐습니다.", "stats": "통계 피드백이 준비됐습니다.",
+                "partial": "피드백 완성 · 영상 편집을 다시 시도하세요.", "failed": "코칭 실패 · 실행 상태를 확인하세요."}
+    if status not in messages:
+        return
+    try:
+        subprocess.run(["/usr/bin/osascript", "-e", f'display notification "{messages[status]}" with title "LiveCoach"'],
+                       timeout=5, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--receive", action="store_true")
+    auto = parser.parse_args().receive
     os.umask(0o077)
     root = Path(os.environ.get("LIVECOACH_ROOT", Path.home()/"LiveCoach-Mobile")).resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -39,21 +66,31 @@ def main():
     ticket = secrets.token_urlsafe(32)
     env = dict(os.environ, LIVECOACH_ROOT=str(root), LIVECOACH_LOCAL_TICKET=ticket,
                LIVECOACH_VIEW=secrets.token_urlsafe(32), LIVECOACH_UPLOAD=secrets.token_urlsafe(32))
+    if auto:
+        access = credentials(root)
+        env.pop("LIVECOACH_LOCAL_TICKET", None)
+        env.update(LIVECOACH_AUTOMATIC="1", LIVECOACH_UPLOAD=access["upload"], LIVECOACH_VIEW=access["view"])
+        print("자동 코칭 모드 · 전송이 끝난 경기의 기록과 표본 이미지를 Codex로 보냅니다.", flush=True)
+        print("로그인 ID는 coach입니다. 암호와 전송 키는 이 Mac의", root/".access.json", "에서 확인하세요.", flush=True)
     server = subprocess.Popen([str(BASE/"LiveCoach-Mac")], env=env,
                               stdout=subprocess.PIPE, text=True)
     try:
         addr = server.stdout.readline().strip()
         if not addr.startswith("127.0.0.1:"):
             raise RuntimeError("서버 시작 실패")
-        print("이 Mac에서만 열립니다. 종료하려면 이 창에서 Ctrl+C를 누르세요.", flush=True)
+        print("종료하려면 이 창에서 Ctrl+C를 누르세요.", flush=True)
         print("경기 보관 위치", root, flush=True)
-        url = "http://" + addr + "/open/" + ticket
+        url = "http://" + addr + ("/" if auto else "/open/" + ticket)
         if not webbrowser.open(url):
-            print("브라우저에 일회용 주소를 입력하세요.", url, flush=True)
+            print("브라우저에 주소를 입력하세요.", url, flush=True)
+        inbox = Inbox(root, access["upload"]) if auto else None
         while server.poll() is None:
+            if inbox:
+                inbox.scan()
             for folder, status in jobs(root):
                 if status == "queued":
                     process(folder)
+                    notify((folder/"job").read_text().strip())
                     break
             time.sleep(1)
     except KeyboardInterrupt:

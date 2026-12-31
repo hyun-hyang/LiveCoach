@@ -58,8 +58,7 @@ func TestReview(t *testing.T) {
 		write(dir, "match_data.json", []byte(`{"champion":"Annie"}`))
 		write(dir, "timeline.json", []byte(`{}`))
 		write(dir, "private.log", data[:4])
-		finish := start(context.Background(), dir, srv.URL, key, srv.Client())
-		if !finish() {
+		if !upload(context.Background(), dir, srv.URL, key, srv.Client()) {
 			t.Fatal("publish failed")
 		}
 		target := filepath.Join(root, current)

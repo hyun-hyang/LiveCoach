@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 로컬 자동 녹화 | `LiveCoach13.exe --auto` 또는 Install.cmd로 만든 바로가기 | 별도 설정이 없으면 PC에만 저장 |
 | iMac 로컬 복기 | [LiveCoach.command](imac/LiveCoach.command) 실행 후 [경기 가져오기](docs/IMAC.md) | 로컬 보관, 분석을 선택하면 Codex에 통계와 화면 표본 전송 |
-| 개인 PC·폰 이어보기 | [iMac 설정](docs/MOBILE.md) 후 같은 자동 녹화 실행 | 개인 서버로 원본과 경기 JSON 전송 |
+| iMac 자동 코칭 | [자동 모드](imac/LiveCoach-Auto.command) 실행 후 [Inbox 또는 PC방 연결](docs/MOBILE.md) | 경기 종료 후 Codex 피드백, 자막 영상과 완료 알림 |
 | 지인용 QR 인증 | [Drive 설정](drive/README.md) 후 `LiveCoach13.exe --drive` | 운영자 Drive로 원본과 통계 전송, [Codex MCP 조회](review/README.md)는 별도 승인 |
 
 개인 서버 환경 변수를 설정하면 A, D, 데스크톱 일반 녹화에도 적용됩니다. T는 항상 로컬에 저장합니다. D는 사망 클립 생성용입니다. `--drive`는 iMac 전송을 끄고 새 QR 승인 폴더에 저장합니다.

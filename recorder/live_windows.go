@@ -244,7 +244,7 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 			state.game = true
 			state.foreground = true
 		}
-		if auto != nil && pid == 0 && scanErr == nil && auto.expired(time.Now(), state.game || state.client) {
+		if auto != nil && pid == 0 && scanErr == nil && !auto.keepWaiting && auto.expired(time.Now(), state.game || state.client) {
 			status("롤 클라이언트 대기 종료")
 			return nil
 		}
@@ -294,11 +294,10 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 			if auto != nil {
 				auto.expired(time.Now(), true)
 			}
-			var publish func() bool
+
 			server := auto.serverURL(report.mode)
 			if server != "" {
-				publish = mobile.Start(ctx, dir)
-				status("개인 서버 전송 시작 · 경기 종료 후 공개")
+				status("경기 종료 후 Mac으로 원본과 기록 전송 예정")
 			} else if report.mode != "t" && (auto == nil || auto.drive == nil) && os.Getenv("LIVECOACH_SERVER") != "" {
 				status("서버 설정 오류 · 로컬 저장만 사용")
 			}
@@ -323,20 +322,20 @@ func run(ctx context.Context, ff, root string, report *sessionReport, auto *sess
 				} else {
 					fmt.Println("전체 경기 복기 · review.html")
 				}
-				if publish != nil {
-					status("PC 복기 저장 완료 · 서버 전송 마무리 중")
+				if server != "" && finishedGame(ctx, runErr, isGame(pid)) {
+					status("경기 종료 · Mac으로 분할 전송 중")
 					if auto != nil {
 						auto.pending.Add(1)
 						go func() {
 							defer auto.pending.Done()
-							if publish() {
-								fmt.Println("서버 복기 준비 완료", dir)
+							if mobile.Upload(ctx, dir) {
+								fmt.Println("Mac 수신 완료", dir)
 							} else {
 								fmt.Println("서버 전송 미완료 · 로컬 파일 확인", dir)
 							}
 						}()
-					} else if publish() {
-						status("PC · 폰 복기 준비 완료")
+					} else if mobile.Upload(ctx, dir) {
+						status("Mac 수신 완료")
 					} else {
 						report.warn("서버 전송 미완료 · 로컬 파일 확인")
 						status("서버 전송 미완료 · 로컬 파일 확인")
@@ -435,7 +434,7 @@ func main() {
 			return
 		}
 		defer syscall.CloseHandle(lock)
-		auto = &session{}
+		auto = &session{keepWaiting: !driveMode && mobile.ServerURL() != ""}
 		fmt.Println("LiveCoach · 매 경기 자동 녹화")
 	} else {
 		fmt.Println("LiveCoach 1.3 베타 · DXGI · Intel QSV · 960×540 20fps · 무음\nDXGI는 화면에서 롤 영역을 캡처해요. 알림이나 전환 화면이 포함될 수 있어요.\n[T] 연습 모드 60초   [A] 한 경기 자동 녹화   [D] 전체 복기 + 사망 클립   [P] QSV 검사   [Q] 종료")

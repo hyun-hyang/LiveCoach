@@ -1,8 +1,9 @@
 package mobile
 
 import (
+	"context"
 	"crypto/subtle"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,13 +17,28 @@ import (
 
 //go:embed phone.html
 var page []byte
+
+//go:embed sw.js app.webmanifest icon.svg
+var assets embed.FS
 var matchID = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-[0-9]+$`)
 
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func Handler(root, upload, password string) http.Handler {
-	return handler(root, upload, password, false)
+	return handler(root, upload, password, false, nil)
 }
-func handler(root, upload, password string, local bool) http.Handler {
+
+// Automatic is an explicit iMac mode. A client cannot opt a normal server into AI.
+func Automatic(ctx context.Context, root, upload, password string) (http.Handler, error) {
+	p, err := newPush(root)
+	if err != nil {
+		return nil, err
+	}
+	h := handler(root, upload, password, false, p)
+	go p.watch(ctx, root)
+	return h, nil
+}
+
+func handler(root, upload, password string, local bool, push *pushStore) http.Handler {
 	if len(upload) < 24 || len(password) < 12 || upload == password {
 		panic("Set separate LIVECOACH_UPLOAD (24+) and LIVECOACH_VIEW (12+) secrets")
 	}
@@ -42,6 +58,16 @@ func handler(root, upload, password string, local bool) http.Handler {
 		return ids
 	}
 	mux := http.NewServeMux()
+	if push != nil {
+		for _, file := range []string{"sw.js", "app.webmanifest", "icon.svg"} {
+			mux.HandleFunc("GET /"+file, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("Content-Type", map[string]string{"sw.js": "application/javascript", "app.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml"}[file])
+				data, _ := assets.ReadFile(file)
+				w.Write(data)
+			})
+		}
+	}
 	mux.HandleFunc("PUT /upload/{id}/{file}", func(w http.ResponseWriter, r *http.Request) {
 		if !same(r.Header.Get("Authorization"), "Bearer "+upload) {
 			w.WriteHeader(403)
@@ -72,7 +98,7 @@ func handler(root, upload, password string, local bool) http.Handler {
 			}
 			return
 		}
-		if local {
+		if local || push != nil {
 			ids := list()
 			if len(ids) >= 10 && id <= ids[9] {
 				w.WriteHeader(409)
@@ -93,7 +119,7 @@ func handler(root, upload, password string, local bool) http.Handler {
 			return
 		}
 		if name != "finish" {
-			if local {
+			if local || push != nil {
 				if free := available(root); free != 0 && free < 1<<30 {
 					w.WriteHeader(507)
 					return
@@ -148,7 +174,22 @@ func handler(root, upload, password string, local bool) http.Handler {
 					return
 				}
 			}
-			if local && r.URL.Query().Get("coach") == "1" {
+			var flags struct{ Practice bool }
+			if json.Unmarshal(m.Summary, &flags) != nil {
+				w.WriteHeader(400)
+				return
+			}
+			if push != nil && flags.Practice {
+				w.WriteHeader(400)
+				return
+			}
+			if push != nil {
+				if os.WriteFile(filepath.Join(stage, "notify.pending"), nil, 0600) != nil {
+					w.WriteHeader(500)
+					return
+				}
+			}
+			if push != nil || local && r.URL.Query().Get("coach") == "1" {
 				if os.WriteFile(filepath.Join(stage, "job"), []byte("queued"), 0600) != nil {
 					w.WriteHeader(500)
 					return
@@ -185,13 +226,17 @@ func handler(root, upload, password string, local bool) http.Handler {
 			w.WriteHeader(401)
 			return
 		}
+		if push != nil && r.URL.Path == "/push" {
+			push.register(w, r)
+			return
+		}
 		if r.Method == "POST" {
 			id := r.PathValue("id")
 			if !matchID.MatchString(id) || r.Header.Get("Content-Type") != "application/json" {
 				w.WriteHeader(400)
 				return
 			}
-			if local && r.Pattern == "POST /{id}/coach" {
+			if (local || push != nil) && r.Pattern == "POST /{id}/coach" {
 				mu.Lock()
 				defer mu.Unlock()
 				dir := filepath.Join(root, id)
@@ -200,7 +245,7 @@ func handler(root, upload, password string, local bool) http.Handler {
 					return
 				}
 				job, _ := os.ReadFile(filepath.Join(dir, "job"))
-				if len(job) > 0 && string(job) != "failed" && string(job) != "partial" {
+				if (!local && len(job) == 0) || len(job) > 0 && string(job) != "failed" && string(job) != "partial" {
 					w.WriteHeader(409)
 					return
 				}
@@ -216,6 +261,9 @@ func handler(root, upload, password string, local bool) http.Handler {
 				if os.WriteFile(tmp, []byte("queued"), 0600) != nil || os.Rename(tmp, filepath.Join(dir, "job")) != nil {
 					w.WriteHeader(500)
 					return
+				}
+				if push != nil {
+					_ = os.WriteFile(filepath.Join(dir, "notify.pending"), nil, 0600)
 				}
 				w.WriteHeader(202)
 				return
@@ -250,6 +298,9 @@ func handler(root, upload, password string, local bool) http.Handler {
 			w.Write(page)
 			return
 		case "/games":
+			if push != nil {
+				w.Header().Set("X-LiveCoach-Auto", "1")
+			}
 			ids := list()
 			if local {
 				w.Header().Set("X-LiveCoach-Local", "1")
@@ -280,6 +331,7 @@ func handler(root, upload, password string, local bool) http.Handler {
 				}
 				job, _ := os.ReadFile(filepath.Join(dir, "job"))
 				var analysis struct {
+					Number int    `json:"number"`
 					Goal   string `json:"goal"`
 					Scenes []struct {
 						Frame   int     `json:"frame"`
@@ -306,7 +358,11 @@ func handler(root, upload, password string, local bool) http.Handler {
 	}
 	mux.HandleFunc("GET /", view)
 	mux.HandleFunc("POST /{id}/resume", view)
-	if local {
+	if push != nil {
+		mux.HandleFunc("POST /push", view)
+		mux.HandleFunc("DELETE /push", view)
+	}
+	if local || push != nil {
 		mux.HandleFunc("POST /{id}/coach", view)
 	}
 	return mux

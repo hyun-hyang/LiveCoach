@@ -39,7 +39,7 @@ input{accent-color:#66e1c6;width:18px;height:18px}
 progress{display:block;accent-color:#66e1c6;width:100%;margin-top:15px}
 #notice:empty,#job:empty{display:none}
 </style>
-<header><strong>LIVECOACH</strong><span id="local" hidden>이 Mac에서만 사용</span><select id="games" aria-label="최근 10경기"></select></header>
+<header><strong>LIVECOACH</strong><button id="push" hidden>완료 알림 켜기</button><span id="local" hidden>이 Mac에서만 사용</span><select id="games" aria-label="최근 10경기"></select></header>
 <section id="importer" hidden>
 <h2 id="importTitle">한 판을 돌아보고, 다음 판엔 하나만 바꾸자.</h2>
 <p>Windows에서 녹화한 경기 폴더 하나를 선택하세요. 원본 MP4와 경기 JSON만 이 Mac에 복사합니다.</p>
@@ -48,7 +48,7 @@ progress{display:block;accent-color:#66e1c6;width:100%;margin-top:15px}
 <small id="privacy">기본은 로컬 복기입니다. 분석을 선택하면 경기 통계, 이전 코칭 요약, 채팅이 포함될 수 있는 표본 화면 최대 28장이 Codex로 전송되고 구독 사용량이 차감될 수 있습니다. 최근 10경기만 표시하며 오래된 원본 복사본은 정리합니다.</small>
 <progress id="progress" hidden></progress><div id="importState" role="status"></div>
 </section>
-<p id="notice" role="status">경기 기록을 확인하고 있어요.</p>
+<p id="pushInfo" role="status" hidden></p><button hidden id="latest"></button><p id="notice" role="status">경기 기록을 확인하고 있어요.</p>
 <div id="review" hidden>
 <h1 id="title"></h1><p id="stats"></p>
 <main>
@@ -63,7 +63,49 @@ progress{display:block;accent-color:#66e1c6;width:100%;margin-top:15px}
 <script>
 const $=id=>document.getElementById(id), player=document.querySelector('video')
 const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
-let games=[],game,file,lastSave=0,local=false,free=0
+let games=[],game,file,lastSave=0,local=false,automatic=false,free=0
+let registration,subscription
+const hint=text=>{$('pushInfo').hidden=false;$('pushInfo').textContent=text}
+async function setupPush(){
+ const manifest=document.createElement('link')
+ manifest.rel='manifest';manifest.href='/app.webmanifest';manifest.crossOrigin='use-credentials'
+ document.head.append(manifest)
+ if(location.protocol!=='https:')return
+ if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
+  hint('iPhone에서는 홈 화면에 추가한 뒤 앱을 열어 완료 알림을 켜세요.')
+  return
+ }
+ try{
+  await navigator.serviceWorker.register('/sw.js')
+  registration=await navigator.serviceWorker.ready
+  subscription=await registration.pushManager.getSubscription()
+  $('push').hidden=false
+  if(subscription)$('push').textContent='완료 알림 끄기'
+ }catch{hint('알림 등록을 사용할 수 없습니다. HTTPS 연결을 확인하세요.')}
+}
+$('push').onclick=async()=>{
+ $('push').disabled=true
+ try{
+  if(!subscription){
+   if(await Notification.requestPermission()!=='granted'){hint('브라우저 알림 권한을 허용해 주세요.');return}
+   const key=await fetch('/push')
+   if(!key.ok)throw Error()
+   const applicationServerKey=Uint8Array.from(atob((await key.text()).replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))
+   const sub=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey})
+   const r=await fetch('/push',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)})
+   if(!r.ok){await sub.unsubscribe();throw Error()}
+   subscription=sub
+   $('push').textContent='완료 알림 끄기'
+   hint('이 기기로 완료 알림을 보냅니다. 이전에 등록한 기기는 교체됩니다.')
+  }else{
+   const r=await fetch('/push',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify(subscription)})
+   if(!r.ok)throw Error()
+   await subscription.unsubscribe();subscription=null
+   $('push').textContent='완료 알림 켜기';hint('완료 알림을 껐습니다.')
+  }
+ }catch{hint('알림 설정 실패 · 브라우저 권한과 네트워크를 확인하세요.')}
+ finally{$('push').disabled=false}
+}
 const [requested,part,time]=location.hash.slice(1).split('/')
 function button(parent,label,action){
  const b=document.createElement('button')
@@ -94,8 +136,8 @@ player.onended=()=>{
 const labels={queued:'분석 대기 중',sampling:'경기 장면 추출 중',analyzing:'Codex 분석 중',rendering:'텍스트 완성 · 코칭 영상 편집 중',done:'코칭 영상과 피드백 완성',stats:'영상 없이 통계만 분석 완료',failed:'분석 실패 · Codex 로그인과 영상 파일을 확인하세요.',partial:'영상 편집 실패 · 텍스트는 저장됐어요. 디스크 용량과 FFmpeg를 확인하세요.'}
 function coaching(){
  const a=game.analysis||{}
- $('job').textContent=labels[game.job]||''
- $('analyze').hidden=!local||!(['failed','partial'].includes(game.job)||(!game.job&&!game.coach&&!game.feedback))
+ $('job').textContent=(a.number?a.number+'번째 경기 · ':'')+(labels[game.job]||'')
+ $('analyze').hidden=!(local||(automatic&&game.job))||!(['failed','partial'].includes(game.job)||(!game.job&&!game.coach&&!game.feedback))
  $('analyze').textContent=game.job==='partial'?'영상 편집 다시 시도':game.job==='failed'?'분석 다시 시도':'Codex 분석 시작'
  $('scenes').replaceChildren()
  for(const v of a.scenes||[]){
@@ -119,7 +161,7 @@ function select(g,initial=false){
  const s=g.summary,l=s.lastObserved
  $('title').textContent=(s.champion||'챔피언 미확인')+' · '+({Win:'승리',Lose:'패배'}[s.result]||s.result||'결과 미확인')
  $('stats').textContent=(l?clock(l.gameTime)+' 기준　'+l.kills+' / '+l.deaths+' / '+l.assists+'　CS '+l.creepScore:'개인 통계 누락')+(s.gapCount?' · 일부 기록 누락':'')
- $('mission').hidden=!s.Mission?.Goal
+ $('mission').hidden=!!g.job||!s.Mission?.Goal
  $('goal').textContent=[s.Mission?.Goal,s.Action].filter(Boolean).join(' · ')
  coaching()
  $('events').replaceChildren()
@@ -200,9 +242,15 @@ async function refresh(openID){
  if(seq!==request)return
  games=list||[]
  local=r.headers.get('X-LiveCoach-Local')==='1'
+ if(!automatic&&r.headers.get('X-LiveCoach-Auto')==='1'){automatic=true;setupPush()}
  free=Number(r.headers.get('X-LiveCoach-Free'))
  $('importer').hidden=$('local').hidden=!local
  $('games').hidden=!games.length
+ $('latest').hidden=!game||!games[0]||game.id===games[0].id
+ if(!$('latest').hidden){
+  $('latest').textContent='최신 경기 열기 · '+(labels[games[0].job]||'복기')
+  $('latest').onclick=()=>{select(games[0]);$('latest').hidden=true}
+ }
  $('notice').textContent=games.length||local?'':'경기가 끝나고 전송이 완료되면 여기에 표시돼요.'
  if(game&&!games.some(g=>g.id===game.id)){game=null;file=null;player.removeAttribute('src');player.load();$('review').hidden=true}
  $('games').replaceChildren(...games.map(g=>new Option(g.id.slice(4,6)+'월 '+g.id.slice(6,8)+'일 '+g.id.slice(9,11)+':'+g.id.slice(11,13)+' · '+(g.summary.champion||'미확인'),g.id)))
@@ -220,7 +268,7 @@ async function refresh(openID){
  }
  }
  }catch{$('notice').textContent='서버 연결을 확인하세요. 잠시 후 다시 시도합니다.'}
- finally{if(seq===request)timer=setTimeout(refresh,local?3000:10000)}
+ finally{if(seq===request)timer=setTimeout(refresh,local||automatic?3000:10000)}
 }
 refresh()
 </script></html>

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -33,5 +34,16 @@ func TestWaitReason(t *testing.T) {
 	}
 	if (leagueState{client: true, game: true}).waitReason() != (leagueState{game: true}).waitReason() {
 		t.Fatal("game should take precedence")
+	}
+}
+
+func TestUploadOnlyAfterExit(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	if finishedGame(ctx, nil, true) || finishedGame(ctx, context.Canceled, false) || !finishedGame(ctx, nil, false) {
+		t.Fatal("game-end gate")
+	}
+	cancel()
+	if finishedGame(ctx, nil, false) {
+		t.Fatal("manual stop must stay local")
 	}
 }
