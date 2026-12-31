@@ -47,7 +47,7 @@ progress{display:block;accent-color:#66e1c6;width:100%;margin-top:15px}
 <p>Windows에서 녹화한 경기 폴더 하나를 선택하세요. 원본 MP4와 경기 JSON만 이 Mac에 복사합니다.</p>
 <nav><button id="pick">＋ 경기 폴더 가져오기</button><input type="file" id="folder" webkitdirectory multiple hidden>
 <label><input type="checkbox" id="auto">가져온 뒤 Codex 분석 시작</label></nav>
-<small id="privacy">기본은 로컬 복기입니다. 분석을 선택하면 경기 통계, 이전 코칭 요약, 채팅이 포함될 수 있는 표본 화면 최대 28장이 Codex로 전송되고 구독 사용량이 차감될 수 있습니다. 최근 10경기만 표시하며 오래된 원본 복사본은 정리합니다.</small>
+<small id="privacy">기본은 로컬 복기입니다. 분석을 선택하면 전담 Codex 세션이 경기 기록을 읽고 원본에서 원하는 구간을 반복해서 확인합니다. 채팅이 보이는 화면과 이전 코칭이 세션에 저장되며 구독 사용량이 차감될 수 있습니다. 최근 10경기만 표시하며 오래된 원본 복사본은 정리합니다.</small>
 <progress id="progress" hidden></progress><div id="importState" role="status"></div>
 </section>
 <p id="pushInfo" role="status" hidden></p><button hidden id="latest"></button><p id="notice" role="status">경기 기록을 확인하고 있어요.</p>
@@ -154,7 +154,7 @@ player.onended=()=>{
  const i=game.files.indexOf(file)
  if(i>=0&&game.files[i+1])play(game.files[i+1])
 }
-const labels={queued:'분석 대기 중',sampling:'경기 장면 추출 중',analyzing:'Codex 분석 중',rendering:'텍스트 완성 · 코칭 영상 편집 중',done:'코칭 영상과 피드백 완성',stats:'영상 없이 통계만 분석 완료',failed:'분석 실패 · Codex 로그인과 영상 파일을 확인하세요.',partial:'영상 편집 실패 · 텍스트는 저장됐어요. 디스크 용량과 FFmpeg를 확인하세요.'}
+const labels={queued:'분석 대기 중',sampling:'원본 영상과 경기 기록 확인 중',analyzing:'전담 Codex 세션 분석 중',rendering:'텍스트 완성 · 코칭 영상 편집 중',done:'코칭 영상과 피드백 완성',stats:'영상 없이 통계만 분석 완료',failed:'분석 실패 · Codex 로그인과 영상 파일을 확인하세요.',partial:'영상 편집 실패 · 텍스트는 저장됐어요. 디스크 용량과 FFmpeg를 확인하세요.'}
 function coaching(){
  const a=game.analysis||{}
  $('job').textContent=(a.number?a.number+'번째 경기 · ':'')+(labels[game.job]||'')
@@ -199,7 +199,7 @@ function select(g,initial=false){
 }
 $('games').onchange=()=>select(games.find(g=>g.id===$('games').value))
 $('analyze').onclick=async()=>{
- if(game.job!=='partial'&&!confirm('이 경기 통계와 이전 코칭 요약, 채팅 등이 포함될 수 있는 표본 화면을 Codex로 보내 분석할까요? 구독 사용량이 차감될 수 있습니다.'))return
+ if(game.job!=='partial'&&!confirm('전담 Codex 세션에서 이 경기의 원본 영상 구간과 통계, 이전 코칭을 확인할까요? 화면 속 채팅이 포함될 수 있습니다. 구독 사용량이 차감될 수 있습니다.'))return
  const id=game.id
  $('analyze').disabled=true
  try{

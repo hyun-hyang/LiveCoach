@@ -75,7 +75,7 @@ def main():
         archive = BASE.parent/"dist"/"LiveCoach-PC.zip"
         if archive.is_file():
             env["LIVECOACH_PC_ZIP"] = str(archive)
-        print("자동 코칭 모드 · 전송이 끝난 경기의 기록과 표본 이미지를 Codex로 보냅니다.", flush=True)
+        print("자동 코칭 모드 · 전담 Codex 세션에서 업로드된 경기 기록과 원본 영상 구간을 확인합니다.", flush=True)
         print("로그인 ID는 coach입니다. 암호와 전송 키는 이 Mac의", root/".access.json", "에서 확인하세요.", flush=True)
     server = subprocess.Popen([str(BASE/"LiveCoach-Mac")], env=env,
                               stdout=subprocess.PIPE, text=True)
