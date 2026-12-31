@@ -40,6 +40,8 @@ progress{display:block;accent-color:#66e1c6;width:100%;margin-top:15px}
 #notice:empty,#job:empty{display:none}
 </style>
 <header><strong>LIVECOACH</strong><button id="push" hidden>완료 알림 켜기</button><span id="local" hidden>이 Mac에서만 사용</span><select id="games" aria-label="최근 10경기"></select></header>
+<nav id="pc" hidden style="margin-top:16px"><button id="issue">PC방 연결 코드</button><button id="revoke">PC 연결 해제</button></nav>
+<section id="pcInfo" hidden role="status" style="margin-top:12px"></section>
 <section id="importer" hidden>
 <h2 id="importTitle">한 판을 돌아보고, 다음 판엔 하나만 바꾸자.</h2>
 <p>Windows에서 녹화한 경기 폴더 하나를 선택하세요. 원본 MP4와 경기 JSON만 이 Mac에 복사합니다.</p>
@@ -66,6 +68,25 @@ const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
 let games=[],game,file,lastSave=0,local=false,automatic=false,free=0
 let registration,subscription
 const hint=text=>{$('pushInfo').hidden=false;$('pushInfo').textContent=text}
+async function pairPC(method){
+ if(method==='DELETE'&&!confirm('PC 전송이 즉시 중단됩니다. 연결을 해제할까요?'))return
+ const info=$('pcInfo')
+ info.hidden=false
+ info.textContent='처리 중…'
+ try{
+  const r=await fetch('/pc/code',{method,headers:{'Content-Type':'application/json'},body:'{}'})
+  if(!r.ok)throw Error()
+  if(method==='DELETE'){info.textContent='PC 연결과 발급한 코드를 해제했어요.';return}
+  const code=await r.text()
+  info.textContent='PC에서 '+location.origin+'/pc 를 여세요.'
+  const digits=document.createElement('h1')
+  digits.textContent=code.slice(0,5)+' '+code.slice(5)
+  info.append(digits,'10분 안에 다운로드와 실행에 같은 숫자를 입력하세요. 연결하면 이전 PC는 해제되고 새 PC는 8시간 동안 전송할 수 있어요.')
+  setTimeout(()=>{if(info.contains(digits))info.textContent='표시 시간이 끝났어요. 새 PC 연결에는 새 코드를 발급하세요.'},600000)
+ }catch{info.textContent='연결 설정에 실패했어요. HTTPS 주소와 로그인 상태를 확인하세요.'}
+}
+$('issue').onclick=()=>pairPC('POST')
+$('revoke').onclick=()=>pairPC('DELETE')
 async function setupPush(){
  const manifest=document.createElement('link')
  manifest.rel='manifest';manifest.href='/app.webmanifest';manifest.crossOrigin='use-credentials'
@@ -242,6 +263,7 @@ async function refresh(openID){
  if(seq!==request)return
  games=list||[]
  local=r.headers.get('X-LiveCoach-Local')==='1'
+ $('pc').hidden=location.protocol!=='https:'||r.headers.get('X-LiveCoach-PC')!=='1'
  if(!automatic&&r.headers.get('X-LiveCoach-Auto')==='1'){automatic=true;setupPush()}
  free=Number(r.headers.get('X-LiveCoach-Free'))
  $('importer').hidden=$('local').hidden=!local

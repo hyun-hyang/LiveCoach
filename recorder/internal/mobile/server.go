@@ -58,6 +58,13 @@ func handler(root, upload, password string, local bool, push *pushStore) http.Ha
 		return ids
 	}
 	mux := http.NewServeMux()
+	var pc *pcAccess
+	if archive := os.Getenv("LIVECOACH_PC_ZIP"); push != nil && archive != "" {
+		pc = &pcAccess{archive: archive}
+		mux.HandleFunc("GET /pc", pc.serve)
+		mux.HandleFunc("POST /pc", pc.serve)
+		mux.HandleFunc("POST /pc/start", pc.serve)
+	}
 	if push != nil {
 		for _, file := range []string{"sw.js", "app.webmanifest", "icon.svg"} {
 			mux.HandleFunc("GET /"+file, func(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +76,8 @@ func handler(root, upload, password string, local bool, push *pushStore) http.Ha
 		}
 	}
 	mux.HandleFunc("PUT /upload/{id}/{file}", func(w http.ResponseWriter, r *http.Request) {
-		if !same(r.Header.Get("Authorization"), "Bearer "+upload) {
+		auth := r.Header.Get("Authorization")
+		if !same(auth, "Bearer "+upload) && (pc == nil || !pc.valid(auth)) {
 			w.WriteHeader(403)
 			return
 		}
@@ -226,6 +234,10 @@ func handler(root, upload, password string, local bool, push *pushStore) http.Ha
 			w.WriteHeader(401)
 			return
 		}
+		if pc != nil && r.URL.Path == "/pc/code" {
+			pc.manage(w, r)
+			return
+		}
 		if push != nil && r.URL.Path == "/push" {
 			push.register(w, r)
 			return
@@ -298,6 +310,9 @@ func handler(root, upload, password string, local bool, push *pushStore) http.Ha
 			w.Write(page)
 			return
 		case "/games":
+			if pc != nil {
+				w.Header().Set("X-LiveCoach-PC", "1")
+			}
 			if push != nil {
 				w.Header().Set("X-LiveCoach-Auto", "1")
 			}
@@ -358,6 +373,10 @@ func handler(root, upload, password string, local bool, push *pushStore) http.Ha
 	}
 	mux.HandleFunc("GET /", view)
 	mux.HandleFunc("POST /{id}/resume", view)
+	if pc != nil {
+		mux.HandleFunc("POST /pc/code", view)
+		mux.HandleFunc("DELETE /pc/code", view)
+	}
 	if push != nil {
 		mux.HandleFunc("POST /push", view)
 		mux.HandleFunc("DELETE /push", view)

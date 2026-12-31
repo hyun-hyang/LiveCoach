@@ -47,9 +47,11 @@ def notify(status):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--receive", action="store_true")
-    auto = parser.parse_args().receive
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    auto = args.receive
     os.umask(0o077)
-    root = Path(os.environ.get("LIVECOACH_ROOT", Path.home()/"LiveCoach-Mobile")).resolve()
+    root = Path(os.environ.get("LIVECOACH_ROOT") or BASE.parent / "games").resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock = (root/".local.lock").open("a")
     try:
@@ -70,6 +72,9 @@ def main():
         access = credentials(root)
         env.pop("LIVECOACH_LOCAL_TICKET", None)
         env.update(LIVECOACH_AUTOMATIC="1", LIVECOACH_UPLOAD=access["upload"], LIVECOACH_VIEW=access["view"])
+        archive = BASE.parent/"dist"/"LiveCoach-PC.zip"
+        if archive.is_file():
+            env["LIVECOACH_PC_ZIP"] = str(archive)
         print("자동 코칭 모드 · 전송이 끝난 경기의 기록과 표본 이미지를 Codex로 보냅니다.", flush=True)
         print("로그인 ID는 coach입니다. 암호와 전송 키는 이 Mac의", root/".access.json", "에서 확인하세요.", flush=True)
     server = subprocess.Popen([str(BASE/"LiveCoach-Mac")], env=env,
@@ -81,7 +86,7 @@ def main():
         print("종료하려면 이 창에서 Ctrl+C를 누르세요.", flush=True)
         print("경기 보관 위치", root, flush=True)
         url = "http://" + addr + ("/" if auto else "/open/" + ticket)
-        if not webbrowser.open(url):
+        if not args.no_browser and not webbrowser.open(url):
             print("브라우저에 주소를 입력하세요.", url, flush=True)
         inbox = Inbox(root, access["upload"]) if auto else None
         while server.poll() is None:
